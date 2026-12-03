@@ -73,9 +73,6 @@
 - 课程进度直接展示官方值，不按任务数量、已发布状态或忽略记录推算。
 - 部分历史任务只能跳转课程主页，需要在官方课程内继续选择。
 - 接口失败会提示具体原因；缺失的完成记录显示“状态未知”，缺失的进度不显示为 `0%`。
-
-本脚本可与 [ZaytsevZY/yuketang-helper-auto](https://github.com/ZaytsevZY/yuketang-helper-auto) 共存。它使用独立界面和存储，不改动原助手的代码、配置或开关；原助手的功能仍由原助手控制。
-
 本脚本只读取已经核实的接口路径，不答题、不签到、不提交、不播放学习内容、不标记完成、不清除或修改学习记录，也不代为登录。没有外部依赖、统计服务或第三方数据上传，不读取或保存 Cookie、密码、令牌，也不持久化接口响应。
 
 ## 验证与开发
@@ -100,7 +97,7 @@ node --test
 
 ## 问题反馈
 
-请在 [GitHub Issues](https://github.com/hikari-666/yuketang-list/issues) 中提供脚本版本、浏览器、页面地址范围、提示文字和复现步骤。截图或响应片段请先去除姓名、学号、课程标识、Cookie、令牌及带签名参数的链接。
+请在 [GitHub Issues](https://github.com/hikari-666/yuketang-list/issues) 中提供脚本版本、浏览器、页面地址范围、提示文字和复现步骤。截图或响应片段请先去除姓名、学号、课程标识、Cookie、令牌及带签名参数的链接等个人隐私信息。
 
 ## 作者、参考与致谢
 
@@ -114,7 +111,7 @@ node --test
 | 雨课堂 / 学堂在线 | 平台、官方前端和只读数据来源；其前端仅用于核实接口与字段，没有随本项目分发 |
 | [Jan Biniok / Tampermonkey](https://www.tampermonkey.net/) | 用户脚本运行环境及 GM API |
 
-本项目是独立的雨课堂实现，不是 `chaoxing-list` 或 `yuketang-helper-auto` 的代码 Fork。具体参考版本、关系和第三方许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本项目是独立的雨课堂实现，具体参考版本、关系和第三方许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 许可证
 
