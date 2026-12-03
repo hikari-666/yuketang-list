@@ -6,13 +6,13 @@
 
 **[安装当前版本](https://raw.githubusercontent.com/hikari-666/yuketang-list/main/yuketang-list.user.js)** · [更新记录](CHANGELOG.md) · [来源与完整致谢](THIRD_PARTY_NOTICES.md) · [问题反馈](https://github.com/hikari-666/yuketang-list/issues)
 
-这是面向雨课堂的独立 Tampermonkey 用户脚本。界面和交互参考 [Cooanyh/chaoxing-list](https://github.com/Cooanyh/chaoxing-list)，数据来自核实后的雨课堂只读接口，没有沿用学习通接口或复制该项目代码。
+这是面向雨课堂的独立 Tampermonkey 用户脚本。
 
 ## 界面预览
 
 ![雨课堂学习仪表盘演示](assets/dashboard-demo.png)
 
-上图使用合成课程和任务展示界面，不包含真实账号信息，也不作为真实平台数据的验证证据。
+上图为模拟展示界面，其中界面和交互参考 [Cooanyh/chaoxing-list](https://github.com/Cooanyh/chaoxing-list)
 
 ## 功能
 
