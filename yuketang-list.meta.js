@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘（独立只读版）
 // @namespace    local.yuketang.study-dashboard
-// @version      1.1.0
+// @version      1.2.0
 // @description  首页学习仪表盘：待办、作业、考试、课程任务及官方进度；默认忽略过期和已完成任务，仅只读查询。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list

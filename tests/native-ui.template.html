@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,"Microsoft YaHei",sans-serif}#app{display:flex;width:100vw;height:100vh;overflow:hidden}.left__menu{position:relative;width:70px;min-width:70px;max-width:70px;height:100vh;background:#33394f}.top>ul{list-style:none}.top>ul>li{height:80px;cursor:pointer}.viewContainer{width:100%;overflow:auto;overflow-x:hidden}.avatarContainer{height:70px}.avatarStyle{width:30px;height:30px;background:#f5d9ab;border-radius:50%;display:grid;place-items:center}.bottom{position:absolute;bottom:20px}button{font:inherit}
+</style><div id="app"><div class="left__menu"><div class="top"><div class="avatarContainer"><div class="avatarStyle">示</div></div><ul><li class="active"><span>▣</span><span>课程班级</span></li><li><span>▤</span><span>资源库</span></li><li><span>AI</span><span>AI空间</span></li></ul></div><div class="bottom">雨课堂官方导航 · 合成演示</div></div><div class="viewContainer"><div class="index__view">原生课程列表</div></div></div><script>
+const factory=new Function('actions','location',UI_CODE);
+const loc={origin:'https://www.yuketang.cn',pathname:'/v2/web/index'};
+const ui=factory({refresh(){},ignore(){},restore(){},setAutoIgnore(){}},loc);
+const now=Date.now(),day=86400000,link='https://www.yuketang.cn/v2/web/index';
+const model={loading:false,fatal:'',profile:{name:'演示同学',university:'示例大学（合成演示）'},updatedAt:now,coverage:'合成演示数据，不来自任何真实账号或课程。',issues:[],ignored:[],autoIgnored:[],autoIgnoreReasons:{},autoIgnoreExpired:true,autoIgnoreCompleted:true,courses:[{id:'1',name:'示例课程 A',detailUrl:link,progress:{percent:68.5,completed:37,total:54},warnings:[]},{id:'2',name:'示例课程 B',detailUrl:link,progress:{percent:85,completed:17,total:20},warnings:[]}],tasks:[{key:'1:1',courseId:'1',title:'本周作业：知识回顾与章节练习',typeLabel:'作业',category:'homework',due:now+day*3,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'},{key:'2:2',courseId:'2',title:'阶段考试：单元学习检查',typeLabel:'考试',category:'exam',due:now+day*5,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'},{key:'1:3',courseId:'1',title:'学习材料：下节课预习资料',typeLabel:'图文',category:'course',due:now+day*6,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'}],todoKeys:['1:1','2:2','1:3']};
+const checks=[];function check(ok,name){checks.push({name,ok:!!ok});if(!ok)throw new Error(name)}
+try{
+ const native=document.querySelector('.index__view'),originalMenu=document.querySelector('ul'),course=originalMenu.querySelector('li:not(.ykt-dashboard-nav)');let originalClicks=0;course.addEventListener('click',()=>originalClicks++);
+ ui.render(model);ui.setVisible(true,true);const host=document.getElementById('ykt-study-dashboard-v1'),r=host.shadowRoot;
+ check(!host.hidden&&r.querySelectorAll('.card').length===5,'five panels appear without clicking');
+ check(host.parentElement.classList.contains('viewContainer'),'mounted inside native content');
+ check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'one native dashboard entry');
+ check(!r.querySelector('#reopen')&&!r.querySelector('#original'),'no floating opener or separate original page');
+ course.click();check(originalClicks===1&&host.hidden&&getComputedStyle(native).display!=='none','native course event and content retained');
+ check(course.className==='active'&&native.parentElement.classList.contains('viewContainer'),'native nodes and active class preserved');
+ document.querySelector('.ykt-dashboard-native-entry').click();check(!host.hidden,'native dashboard entry returns all panels');
+ model.profile.name='<img id="unsafe" onerror="alert(1)">';ui.render(model);check(!document.querySelector('#unsafe')&&r.querySelector('#greeting').textContent.includes('<img'),'profile is text not HTML');
+ model.profile.name='演示同学';model.loading=true;ui.render(model);check([...r.querySelectorAll('[data-ignore]')].every(b=>b.disabled),'ignore disabled while loading');
+ model.loading=false;for(let i=0;i<4;i++)ui.render(model);check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'render does not duplicate native entry');
+ const rects=[...r.querySelectorAll('.card')].map(x=>x.getBoundingClientRect());check(rects.every(x=>x.top<innerHeight),'all five card headings visible on desktop');
+ document.title='PASS '+checks.length;
+}catch(e){document.title='FAIL '+e.message}
+const result=document.createElement('pre');result.id='ui-check-result';result.hidden=true;result.textContent=JSON.stringify(checks);document.body.appendChild(result);
+</script>

@@ -91,8 +91,8 @@ function runtime({account = '101', store = new Map()} = {}) {
   const preferenceKey = `ykt-study-dashboard:preferences:v1:${account}`;
   const statePrefix = `ykt-study-dashboard:state:v2:${account}:`;
   const fixture = pathname => {
-    if (pathname === '/v2/api/web/userinfo') return {errcode: 0, data: [{user_id: currentAccount}]};
-    if (pathname === '/v2/api/web/courses/list') return {errcode: 0, data: {list: [{classroom_id: 100, course: {name: 'Example course'}}]}};
+    if (pathname === '/v2/api/web/userinfo') return {errcode: 0, data: [{user_id: currentAccount, name: 'Example student'}]};
+    if (pathname === '/v2/api/web/courses/list') return {errcode: 0, data: {list: [{classroom_id: 100, course: {name: 'Example course', university_name: 'Example university'}}]}};
     if (pathname === '/v2/api/web/classrooms/100') return {errcode: 0, data: {free_sku_id: 200, course_sign: 'example', uv_id: 300}};
     if (pathname.endsWith('/chapter')) return {success: true, data: {course_chapter: [{section_leaf_list: [
       {id: 1, name: 'Expired task', leaf_type: 6, score_deadline: due},
@@ -112,7 +112,9 @@ function runtime({account = '101', store = new Map()} = {}) {
     document: {getElementById() {return null;}},
     location: {origin: 'https://www.yuketang.cn', pathname: '/v2/web/index'},
     setInterval(callback) {timers.push(callback); return timers.length;},
-    GM_registerMenuCommand() {},
+    __menus: {},
+    __visibility: [],
+    GM_registerMenuCommand(name, callback) {context.__menus[name] = callback;},
     GM_getValue(key, fallback) {return cache.has(key) ? plain(cache.get(key)) : fallback;},
     GM_listValues() {return [...cache.keys()];},
     GM_setValue(key, value) {
@@ -161,7 +163,7 @@ function runtime({account = '101', store = new Map()} = {}) {
   assert.ok(uiStart > 0 && uiEnd > uiStart, 'Production UI boundary is present');
   const stubUI = `function createDashboardUI(actions) {
     globalThis.__actions = actions;
-    return {render(model) {globalThis.__model = JSON.parse(JSON.stringify(model)); globalThis.__renders++;}, setVisible(value) {globalThis.__visible = value;}};
+    return {render(model) {globalThis.__model = JSON.parse(JSON.stringify(model)); globalThis.__renders++;}, setVisible(value, fromRoute) {globalThis.__visible = value; globalThis.__visibility.push([value, !!fromRoute]);}};
   }\n`;
   vm.runInContext(source.slice(0, uiStart) + stubUI + source.slice(uiEnd), context);
   return {
@@ -390,4 +392,21 @@ test('failed storage reads never overwrite settings with cached state', async ()
   assert.equal(app.model().autoIgnoreCompleted, original.autoIgnoreCompleted);
   assert.deepEqual(app.model().ignored, original.ignored);
   assert.ok(app.model().issues.some(issue => issue.includes('无法读取最新')));
+});
+
+test('homepage opens automatically and explicit menu display overrides native view selection', async () => {
+  const app = runtime();
+  await app.settled();
+  assert.equal(app.context.__visible, true);
+  assert.deepEqual(plain(app.context.__visibility.at(-1)), [true, true]);
+  assert.deepEqual(app.model().profile, {name: 'Example student', university: 'Example university'});
+  app.context.location.pathname = '/v2/web/cloud';
+  app.tick(1000);
+  assert.equal(app.context.__visible, false);
+  app.context.location.pathname = '/v2/web/index';
+  app.tick(6000);
+  await app.settled();
+  assert.deepEqual(plain(app.context.__visibility.at(-1)), [true, true]);
+  app.context.__menus['显示学习仪表盘']();
+  assert.deepEqual(plain(app.context.__visibility.at(-1)), [true, false]);
 });

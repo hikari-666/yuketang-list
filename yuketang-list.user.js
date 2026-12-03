@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘（独立只读版）
 // @namespace    local.yuketang.study-dashboard
-// @version      1.1.0
+// @version      1.2.0
 // @description  首页学习仪表盘：待办、作业、考试、课程任务及官方进度；默认忽略过期和已完成任务，仅只读查询。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -182,14 +182,12 @@
 
   // Dashboard UI is inserted here when building the single userscript.
 function createDashboardUI(actions) {
-    const existing = document.getElementById('ykt-study-dashboard-v1');
-    if (existing) throw new Error('学习仪表盘已经显示');
+    if (document.getElementById('ykt-study-dashboard-v1')) throw new Error('学习仪表盘已经显示');
     const host = document.createElement('div');
     host.id = 'ykt-study-dashboard-v1';
-    host.style.cssText = 'position:fixed;inset:0;z-index:999999;pointer-events:none;';
     host.hidden = true;
-    const root = host.attachShadow({ mode: 'open' });
-    const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    const root = host.attachShadow({mode: 'open'});
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
     const safeUrl = value => {
         if (!value) return '';
         try {
@@ -197,49 +195,146 @@ function createDashboardUI(actions) {
             return url.protocol === 'https:' && !url.username && !url.password && !url.port && (url.hostname === 'yuketang.cn' || url.hostname.endsWith('.yuketang.cn')) ? esc(url.href) : '';
         } catch { return ''; }
     };
-    const time = value => Number.isFinite(Number(value)) && Number(value) > 0 ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(Number(value)) : '未提供';
-    let model = { loading: true, fatal: '', courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, updatedAt: null, coverage: '', issues: [] };
-    let selectedCourse = '', search = '', showIgnored = false;
+    const time = value => Number.isFinite(Number(value)) && Number(value) > 0 ? new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}).format(Number(value)) : '未提供';
+    let model = {loading: true, fatal: '', courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, profile: {}, updatedAt: null, coverage: '', issues: []};
+    let selectedCourse = '', search = '', showIgnored = false, showSettings = false;
+    let app = null, view = null, menu = null, entry = null, profileName = null;
+    let requestedVisible = false, nativeViewRequested = false;
+    const pageStyle = document.createElement('style');
+    pageStyle.id = 'ykt-study-dashboard-portal-style-v1';
+    pageStyle.textContent = `
+      #app.ykt-dashboard-portal-v1{background:#f4f6fa}
+      #app.ykt-dashboard-portal-v1>.left__menu{width:220px!important;min-width:220px!important;max-width:220px!important;flex:0 0 220px;background:#535bb0!important;color:#fff;border-radius:0 16px 16px 0}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top{width:100%;height:calc(100% - 112px);display:flex;flex-direction:column;overflow:hidden}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{width:100%!important;height:190px!important;min-height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;box-sizing:border-box}
+      #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:64px!important;height:64px!important;border-radius:50%;overflow:hidden}
+      #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle img{width:100%;height:100%}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{color:#fff;font:16px/1.4 "Microsoft YaHei",sans-serif;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul{width:100%;padding:0!important;margin:0!important;overflow:auto;flex:1;min-height:0;scrollbar-width:thin}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{width:100%!important;height:58px!important;min-height:58px;box-sizing:border-box;display:flex!important;flex-direction:row!important;align-items:center;justify-content:flex-start;gap:14px;padding:0 26px!important;color:#f0f1ff!important;font-size:15px!important;border-radius:0}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li>span{width:auto!important;margin:0!important;line-height:1.4!important}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li>.icon,#app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li>i{width:24px;min-width:24px;height:24px;font-size:24px;color:inherit;flex:none;margin:0!important}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li:hover,#app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li.active{background:#ffffff18!important}
+      #app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li.active:not(.ykt-dashboard-nav){background:transparent!important}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li.ykt-dashboard-nav{padding:0!important;background:transparent}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{width:100%;height:100%;border:0;display:flex;align-items:center;gap:14px;padding:0 26px;background:transparent;color:#fff;font:600 15px/1.4 "Microsoft YaHei",sans-serif;text-align:left;cursor:pointer;box-sizing:border-box}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry:focus-visible{outline:3px solid #c8d1ff;outline-offset:-4px}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-nav.active .ykt-dashboard-native-entry{background:#ffffff19}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-icon{width:24px;min-width:24px;text-align:center;font-size:23px;line-height:1}
+      #app.ykt-dashboard-portal-v1>.left__menu>.bottom{width:100%;box-sizing:border-box;padding:0 18px;color:#e3e6ff}
+      #app.ykt-dashboard-portal-v1>.left__menu>.bottom>a{color:#e3e6ff!important}
+      #app.ykt-dashboard-portal-v1>.viewContainer{flex:1;min-width:0;width:auto!important;height:100%;overflow:auto;overflow-x:hidden}
+      #app.ykt-dashboard-portal-v1>.viewContainer.ykt-dashboard-content-active>:not(#ykt-study-dashboard-v1){display:none!important}
+      #ykt-study-dashboard-v1{display:block;width:100%;height:100%;min-width:0;box-sizing:border-box}
+      #ykt-study-dashboard-v1[hidden]{display:none!important}
+      @media(max-width:760px){
+        #app.ykt-dashboard-portal-v1>.left__menu{width:70px!important;min-width:70px!important;max-width:70px!important;flex-basis:70px;border-radius:0}
+        #app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{height:100px!important;min-height:100px;gap:0}
+        #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:36px!important;height:36px!important}
+        #app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{display:none}
+        #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{height:72px!important;min-height:72px;flex-direction:column!important;justify-content:center;gap:5px;padding:7px 1px!important;font-size:11px!important}
+        #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{flex-direction:column;justify-content:center;gap:5px;padding:7px 1px;font-size:11px}
+        #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-label{font-size:10px;white-space:nowrap}
+        #app.ykt-dashboard-portal-v1>.left__menu>.bottom{padding:0 3px}
+      }`;
+    (document.head || document.documentElement).appendChild(pageStyle);
     root.innerHTML = `
-    <style>
-      :host{all:initial;color:#253047;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light}:host([hidden]){display:none!important}
-      *,*::before,*::after{box-sizing:border-box} [hidden]{display:none!important}
-      button,input,select{font:inherit} button,a,input,select{-webkit-tap-highlight-color:transparent}
-      button{cursor:pointer;border:1px solid #dce2ed;border-radius:9px;background:#fff;color:#40526e;padding:8px 12px}
-      button:hover{background:#f0f3fb;border-color:#b2bde5}button:disabled{cursor:wait;opacity:.55}
-      button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #a9b6ff;outline-offset:2px}
-      a{color:#4d63c2;text-decoration:none}a:hover{text-decoration:underline}
-      .shell{pointer-events:auto;position:absolute;inset:0;display:grid;grid-template-columns:205px minmax(0,1fr);background:#f5f7fb;overflow:hidden}
-      .rail{background:#535db0;color:#fff;padding:30px 18px;display:flex;flex-direction:column;gap:30px;overflow:auto}
-      .brand{display:flex;align-items:center;gap:11px;font-size:19px;font-weight:750;letter-spacing:.5px}.logo{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:#ffffff23;font-size:22px}
-      .rail-sub{font-size:12px;color:#e1e4ff;margin-top:7px}.nav{display:grid;gap:8px}.nav button{border:0;background:transparent;color:#e4e7ff;text-align:left;padding:12px 14px;border-radius:10px}.nav button:hover,.nav button.active{background:#ffffff20;color:#fff}
-      .rail-foot{margin-top:auto;font-size:12px;color:#e0e4ff;border-top:1px solid #ffffff2b;padding-top:18px}
-      .main{padding:24px 28px 35px;overflow:auto;scroll-behavior:smooth}.hero{display:flex;align-items:center;justify-content:space-between;gap:14px;background:#fff;border-radius:18px;padding:22px 26px;box-shadow:0 3px 15px #23365d05}
-      h1{font-size:25px;margin:0 0 5px;letter-spacing:.2px}.subtle{color:#8390a5;font-size:12px}.hero-actions{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}.primary{background:#4e78ef;border-color:#4e78ef;color:#fff}.primary:hover{background:#3d68df;color:#fff}.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:18px 0 12px}.toolbar input,.toolbar select{background:#fff;border:1px solid #dfe5ef;border-radius:9px;padding:9px 12px;color:#40526e;min-height:39px}.toolbar input{flex:1;min-width:130px;max-width:340px}.toolbar select{max-width:270px}.update{margin-left:auto;color:#8994a6;font-size:12px}.coverage{color:#7d899f;font-size:12px;margin-bottom:15px}.notice{background:#fff5e6;color:#8c5b1a;border:1px solid #fae2b7;border-radius:11px;padding:11px 14px;margin:12px 0;font-size:13px}.notice.error{background:#fff0f0;border-color:#ffd4d4;color:#a53f3f}.notice summary{cursor:pointer}.notice ul{padding-left:18px;margin:7px 0 2px}
-      .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.card{min-width:0;background:#fff;border-radius:17px;box-shadow:0 4px 17px #29385905;overflow:hidden;border:1px solid #eff2f7;scroll-margin-top:16px}.card.progress-card{grid-column:span 2}.card-head{padding:19px 20px 15px;border-bottom:1px solid #f0f2f6;display:flex;align-items:start;justify-content:space-between;gap:10px}.card h2{font-size:17px;line-height:1.4;margin:0;display:flex;gap:9px;align-items:center}.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.count{font-size:12px;font-weight:500;color:#95a0b1;background:#f4f6fa;border-radius:6px;padding:1px 6px}.card-sub{font-size:11px;color:#98a1b2;margin:5px 0 0 17px}.list{height:340px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#dce2ee transparent}.card:nth-child(n+4) .list{height:350px}.task{padding:15px 19px;border-bottom:1px solid #f0f3f8}.task:last-child{border:0}.task-title{font-weight:550;font-size:14px;overflow-wrap:anywhere;line-height:1.6}.task-title a{color:#29364d}.task-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:7px 0 8px}.course-name{color:#8692a6;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.badge{font-size:11px;border-radius:6px;padding:2px 6px;background:#f1f4fa;color:#718199}.badge.done{color:#348161;background:#edf8f2}.badge.pending{color:#af7d20;background:#fff6de}.badge.unknown{color:#8b7c9c;background:#f6f0fa}.task-foot{display:flex;justify-content:space-between;align-items:center;gap:9px}.deadline{font-size:11px;color:#99a3b4}.countdown{display:block;color:#6c83b9;font-size:12px;font-weight:500}.countdown.expired{color:#ce7b67}.ignore{padding:4px 7px;font-size:11px;color:#c5818f;border-color:#f0dce2;background:#fffafb;white-space:nowrap}.ignore:hover{background:#fff0f4}.empty{min-height:230px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;text-align:center;color:#9aa4b6;padding:32px 24px;font-size:13px}.empty-mark{font-size:27px;color:#d1d8e8}.loading-dot{width:24px;height:24px;border:3px solid #e6ecf8;border-top-color:#7893df;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
-      .progress-row{padding:20px 22px;border-bottom:1px solid #f0f2f6}.progress-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.progress-title{font-size:15px;color:#334058;font-weight:550}.percent{font-size:21px;font-weight:750;color:#7560be;white-space:nowrap}.meter{width:100%;height:8px;border:0;background:#edf0f7;border-radius:7px;overflow:hidden;display:block;margin:12px 0 8px}.meter::-webkit-progress-bar{background:#edf0f7}.meter::-webkit-progress-value{background:linear-gradient(90deg,#9986da,#7663c4);border-radius:7px}.meter::-moz-progress-bar{background:#8871cf;border-radius:7px}.progress-meta{display:flex;justify-content:space-between;gap:12px;color:#91a0b5;font-size:12px}.warning{font-size:12px;color:#b18b52;margin-top:8px}.link-label{font-size:11px;color:#7c90bd}.ignored-panel{background:#fff;border:1px solid #eef1f7;border-radius:16px;margin:0 0 18px;overflow:hidden}.ignored-head{padding:14px 20px;background:#fafbfe;font-size:15px;font-weight:650}.ignored-list{max-height:290px;overflow:auto}.ignored-row{padding:12px 20px;border-top:1px solid #f0f2f6;display:flex;justify-content:space-between;gap:14px;align-items:center}.ignored-row span{overflow-wrap:anywhere}.reopen{pointer-events:auto;position:fixed;top:16px;right:24px;box-shadow:0 4px 18px #31477822;border-color:#dddff4;color:#535db0;background:#fff;padding:10px 16px}.mobile-heading{display:none}
-      .ignore-option{display:flex;align-items:center;gap:7px;color:#66738d;font-size:12px;white-space:nowrap}.toolbar .ignore-option input{flex:none;min-width:0;min-height:0;max-width:none;width:15px;height:15px;margin:0;padding:0;accent-color:#6659b7}
-      @media(min-width:1700px){.main{padding:30px 38px}.hero{padding:27px 30px}.grid{gap:22px}.list{height:390px}.card:nth-child(n+4) .list{height:390px}}
-      @media(max-width:1120px){.shell{grid-template-columns:165px minmax(0,1fr)}.rail{padding:24px 13px}.brand{font-size:16px}.main{padding:18px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card.progress-card{grid-column:span 2}.hero{padding:18px}.hero h1{font-size:22px}.list{height:320px}}
-      @media(max-width:760px){.shell{display:block}.rail{display:none}.main{height:100%;padding:12px}.hero{align-items:flex-start;padding:17px;flex-wrap:wrap;border-radius:14px}.hero-actions{justify-content:flex-start}.hero h1{font-size:21px}.toolbar{gap:8px}.toolbar select{max-width:100%;width:100%}.toolbar input{max-width:none}.update{margin-left:0;width:100%}.grid{display:block}.card{margin-bottom:14px}.card.progress-card{grid-column:auto}.list,.card:nth-child(n+4) .list{height:320px}.reopen{top:12px;right:12px}.card-head{padding:17px 18px}.coverage{line-height:1.7}}
-      @media(prefers-reduced-motion:reduce){.main{scroll-behavior:auto}.loading-dot{animation:none}}
-    </style>
-    <section class="shell" aria-label="雨课堂学习仪表盘">
-      <aside class="rail"><div><div class="brand"><span class="logo">雨</span>学习仪表盘</div><div class="rail-sub">雨课堂 · 学习概览</div></div><nav class="nav" aria-label="仪表盘导航"><button data-nav="todo" class="active">学习仪表盘</button><button data-nav="homework">全部作业</button><button data-nav="exam">全部考试</button><button data-nav="course">课程任务</button><button data-nav="progress">课程进度</button></nav><div class="rail-foot">集中查看 · 手动前往<br>数据来自雨课堂官方页面<br>忽略仅保存在本机</div></aside>
-      <main class="main"><header class="hero"><div><h1>学习仪表盘</h1><div class="subtle" id="today"></div></div><div class="hero-actions"><button id="ignored-toggle">已忽略 (0)</button><button id="refresh" class="primary">刷新数据</button><button id="original">查看原页面</button></div></header>
-      <div class="toolbar"><select id="course-filter" aria-label="按课程筛选"><option value="">全部当前课程</option></select><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><label class="ignore-option"><input id="auto-ignore-expired" type="checkbox" checked>自动忽略过期</label><label class="ignore-option"><input id="auto-ignore-completed" type="checkbox" checked>自动忽略已完成</label><span class="update" id="updated"></span></div><div id="coverage" class="coverage"></div><div id="notices" aria-live="polite"></div><div id="ignored-panel"></div><div class="grid" id="cards"></div></main>
-    </section><button class="reopen" id="reopen" hidden>打开学习仪表盘</button>`;
-    document.documentElement.appendChild(host);
+      <style>
+        :host{all:initial;display:block;width:100%;height:100%;color:#283247;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light}:host([hidden]){display:none!important}
+        *,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}
+        button,input,select{font:inherit}button{cursor:pointer;border:1px solid #dce2ed;border-radius:8px;background:#fff;color:#53617b;padding:7px 11px}button:hover{background:#f2f4fd;border-color:#bdc5e6}button:disabled{cursor:wait;opacity:.55}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #abb9ff;outline-offset:2px}a{color:#5278c9;text-decoration:none}a:hover{text-decoration:underline}
+        .shell{min-height:100%;background:#f4f6fa;padding:20px 26px 26px}.school{font-size:13px;font-weight:600;color:#7f8aa0;letter-spacing:.3px;margin:0 0 13px 2px}.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;border-radius:15px;padding:20px 24px;box-shadow:0 3px 15px #23365d04}h1{font-size:25px;line-height:1.35;margin:0;letter-spacing:.3px}.greeting-mark{display:inline-block;margin-right:9px;font-size:24px}.hero-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.date{font-size:13px;color:#8c95a5;margin-right:7px}.primary{background:#4b7ded;border-color:#4b7ded;color:#fff}.primary:hover{background:#396ce0;color:#fff}.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:14px 0 8px}.toolbar input,.toolbar select{min-height:34px;border:1px solid #e0e5ef;border-radius:8px;background:#fff;color:#66738b;padding:6px 10px}.toolbar select{max-width:250px}.toolbar input{min-width:130px;max-width:290px;flex:1}.update{margin-left:auto;color:#98a0b0;font-size:11px}.coverage{font-size:11px;line-height:1.5;color:#8a95a9;margin:0 2px 12px}.settings{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;background:#fff;border:1px solid #e8ebf4;padding:12px 16px;border-radius:12px;margin-bottom:12px;color:#65728a;font-size:12px}.settings label{display:flex;align-items:center;gap:7px}.settings input{accent-color:#625bb2;width:15px;height:15px}.settings-note{color:#9aa4b4;font-size:11px}
+        .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}.card{min-width:0;background:#fff;border-radius:15px;overflow:hidden;box-shadow:0 3px 14px #263c6004;border:1px solid #edf0f6}.card.progress-card{grid-column:span 2}.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 18px 12px;border-bottom:1px solid #eff1f5}.card h2{display:flex;align-items:center;gap:9px;font-size:17px;line-height:1.4;margin:0}.dot{width:8px;height:8px;flex:none;background:var(--accent);border-radius:50%}.count{color:#98a2b4;font-size:11px;font-weight:500;background:#f5f6fa;padding:1px 6px;border-radius:6px}.card-sub{font-size:10px;color:#9ca5b4;margin:4px 0 0 17px}.refresh-card{padding:4px 7px;font-size:15px;border-color:transparent;color:#9aa7bd}.list{height:210px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#dce2ee transparent}.card:nth-child(n+4) .list{height:260px}.task{padding:12px 17px;border-bottom:1px solid #f0f2f6}.task:last-child{border-bottom:0}.task-title{font-size:13px;font-weight:550;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.task-title a{color:#303a50}.task-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:6px 0}.course-name{font-size:11px;color:#95a0b2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{font-size:10px;border-radius:5px;padding:1px 5px;color:#8291a9;background:#f3f5fa}.badge.done{color:#378163;background:#edf8f2}.badge.pending{color:#b2883c;background:#fff7e4}.badge.unknown{color:#9681a4;background:#f7f0fb}.task-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.deadline{font-size:10px;color:#a1a9b7}.countdown{font-size:11px;color:#7a90bd;margin-right:5px;display:block}.countdown.expired{color:#cf9284}.ignore{flex:none;font-size:10px;color:#cb8f9c;background:#fffafb;border-color:#f0dfe5;padding:3px 6px}.ignore:hover{background:#fff1f5}.link-label{display:inline-block;font-size:10px;color:#92a4c5;margin-top:3px}.empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;color:#a5aebb;padding:24px 17px;font-size:12px}.empty-mark{color:#d8deea;font-size:24px}.subtle{color:#9ba6b8;font-size:11px}.loading-dot{width:23px;height:23px;border:3px solid #e8edf8;border-top-color:#829be0;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+        .progress-row{padding:16px 20px;border-bottom:1px solid #f0f2f6}.progress-row:last-child{border:0}.progress-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.progress-title{font-size:14px;font-weight:550;color:#44516b}.percent{font-size:20px;font-weight:700;color:#8b70cc;white-space:nowrap}.meter{display:block;width:100%;height:7px;margin:9px 0 6px;border:0;background:#f0f2f7;border-radius:7px;overflow:hidden}.meter::-webkit-progress-bar{background:#eef1f6}.meter::-webkit-progress-value{background:linear-gradient(90deg,#aaa0de,#8773cb);border-radius:7px}.meter::-moz-progress-bar{background:#9781d4;border-radius:7px}.progress-meta{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#9ea9ba}.warning{color:#ba9a69;font-size:11px;margin-top:8px}.notice{padding:11px 14px;margin:10px 0;background:#fff6e9;color:#94723f;border:1px solid #f5e4c5;border-radius:10px;font-size:12px}.notice.error{background:#fff1f1;color:#b06d6d;border-color:#f4d5d5}.notice summary{cursor:pointer}.notice ul{margin:7px 0 0;padding-left:18px}.ignored-panel{background:#fff;border:1px solid #e9edf4;border-radius:12px;overflow:hidden;margin:0 0 14px}.ignored-head{background:#fafbfe;padding:12px 17px;font-size:13px;font-weight:600}.ignored-list{max-height:240px;overflow:auto}.ignored-row{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:10px 17px;border-top:1px solid #f0f2f6;font-size:12px}.ignored-row>span{overflow-wrap:anywhere}.ignored-row button{font-size:11px;padding:5px 9px}
+        @media(min-width:1600px){.shell{padding:26px 36px 30px}.hero{padding:23px 28px}.grid{gap:20px}.list{height:230px}.card:nth-child(n+4) .list{height:280px}}
+        @media(max-width:1100px){.shell{padding:17px}.hero{padding:18px}.hero h1{font-size:22px}.date{width:100%;text-align:right;font-size:11px}.hero-actions{gap:6px}.card-head{padding:14px}.task{padding:11px 13px}.card h2{font-size:15px}}
+        @media(max-width:960px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card.progress-card{grid-column:span 2}.list,.card:nth-child(n+4) .list{height:230px}}
+        @media(max-width:760px){.shell{padding:12px}.hero{padding:16px;align-items:flex-start;flex-direction:column;gap:13px}.hero-actions{justify-content:flex-start}.date{width:auto;text-align:left}.school{font-size:11px}.toolbar select{max-width:100%;width:100%}.toolbar input{max-width:none;min-width:100px}.update{margin-left:0;width:100%}.grid{display:block}.card{margin-bottom:13px}.list,.card:nth-child(n+4) .list{height:240px}.coverage{font-size:10px}.card h2{font-size:16px}}
+        @media(prefers-reduced-motion:reduce){.loading-dot{animation:none}}
+      </style>
+      <main class="shell" aria-label="雨课堂学习仪表盘">
+        <div class="school" id="school">雨课堂 · 学习仪表盘</div>
+        <header class="hero"><h1><span class="greeting-mark" aria-hidden="true">☀</span><span id="greeting">学习仪表盘</span></h1><div class="hero-actions"><span class="date" id="today"></span><button id="ignored-toggle" aria-expanded="false">已忽略 (0)</button><button id="refresh" class="primary">刷新</button><button id="settings-toggle" aria-expanded="false" aria-controls="settings">设置</button></div></header>
+        <div class="toolbar"><select id="course-filter" aria-label="按课程筛选"><option value="">全部当前课程</option></select><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><span class="update" id="updated"></span></div>
+        <div class="settings" id="settings" hidden><label><input id="auto-ignore-expired" type="checkbox" checked>自动忽略过期任务</label><label><input id="auto-ignore-completed" type="checkbox" checked>自动忽略已完成任务</label><span class="settings-note">只影响本机显示，官方学习记录和进度保持不变。</span></div>
+        <div id="coverage" class="coverage"></div><div id="notices" aria-live="polite"></div><div id="ignored-panel"></div><div class="grid" id="cards"></div>
+      </main>`;
     const $ = selector => root.querySelector(selector);
+    const home = () => location.origin === 'https://www.yuketang.cn' && /^\/v2\/web\/index\/?$/.test(location.pathname);
+    function applyMode() {
+        const visible = requestedVisible && home() && !!view && !!menu;
+        host.hidden = !visible;
+        view?.classList.toggle('ykt-dashboard-content-active', visible);
+        app?.classList.toggle('ykt-dashboard-showing', visible);
+        entry?.classList.toggle('active', visible);
+        entry?.querySelector('button')?.setAttribute('aria-current', visible ? 'page' : 'false');
+    }
+    function onNativeMenuClick(event) {
+        const item = event.target.closest('li');
+        if (!item || item === entry || !menu?.contains(item)) return;
+        nativeViewRequested = item === menu.querySelector('li:not(.ykt-dashboard-nav)');
+        requestedVisible = false;
+        applyMode();
+    }
+    function syncNativeMount() {
+        const nextApp = document.getElementById('app');
+        const nextView = nextApp?.querySelector(':scope > .viewContainer');
+        const rail = nextApp?.querySelector(':scope > .left__menu');
+        const nextMenu = rail?.querySelector(':scope > .top > ul');
+        if (!nextApp || !nextView || !nextMenu) {
+            app?.classList.remove('ykt-dashboard-portal-v1', 'ykt-dashboard-showing');
+            view?.classList.remove('ykt-dashboard-content-active');
+            host.hidden = true;
+            return;
+        }
+        app = nextApp;
+        view = nextView;
+        app.classList.add('ykt-dashboard-portal-v1');
+        if (host.parentElement !== view) view.appendChild(host);
+        if (menu !== nextMenu) {
+            menu?.removeEventListener('click', onNativeMenuClick, true);
+            menu = nextMenu;
+            menu.addEventListener('click', onNativeMenuClick, true);
+        }
+        if (!entry || entry.parentElement !== menu) {
+            entry?.remove();
+            entry = document.createElement('li');
+            entry.id = 'ykt-dashboard-native-nav-v1';
+            entry.className = 'ykt-dashboard-nav';
+            entry.innerHTML = `<button type="button" class="ykt-dashboard-native-entry" aria-controls="ykt-study-dashboard-v1"><span class="ykt-dashboard-native-icon" aria-hidden="true">▤</span><span class="ykt-dashboard-native-label">学习仪表盘</span></button>`;
+            entry.addEventListener('click', () => {
+                nativeViewRequested = false;
+                if (home()) { requestedVisible = true; applyMode(); }
+                else location.href = 'https://www.yuketang.cn/v2/web/index';
+            });
+            menu.insertBefore(entry, menu.firstChild);
+        }
+        const avatar = rail.querySelector(':scope > .top > .avatarContainer');
+        if (avatar && profileName?.parentElement !== avatar) {
+            profileName?.remove();
+            profileName = document.createElement('div');
+            profileName.className = 'ykt-dashboard-profile-name';
+            avatar.appendChild(profileName);
+        }
+        const name = model.profile?.name || '雨课堂';
+        if (profileName && profileName.textContent !== name) profileName.textContent = name;
+        applyMode();
+    }
+    const observer = new MutationObserver(() => {
+        const nextMenu = document.querySelector('#app > .left__menu > .top > ul');
+        if (!host.isConnected || !entry?.isConnected || menu !== nextMenu || host.parentElement !== view || profileName && !profileName.isConnected) syncNativeMount();
+    });
+    observer.observe(document.documentElement, {childList: true, subtree: true});
+    syncNativeMount();
     const courseName = task => model.courses.find(course => String(course.id) === String(task.courseId))?.name || '课程名称未提供';
     const issues = () => [...(model.issues || []), ...model.courses.flatMap(course => (course.warnings || []).map(warning => `${course.name}：${warning}`))];
     const matches = task => (!selectedCourse || String(task.courseId) === selectedCourse) && (!search || `${task.title} ${courseName(task)}`.toLocaleLowerCase().includes(search));
     const ignoredKeys = () => [...new Set([...model.ignored, ...model.autoIgnored])];
-    const deadlineHtml = task => `<span class="deadline">北京时间截止 ${esc(time(task.due))}<span class="countdown" data-due="${Number(task.due) || 0}"></span></span>`;
+    const deadlineHtml = task => `<span class="deadline"><span class="countdown" data-due="${Number(task.due) || 0}"></span>北京时间截止 ${esc(time(task.due))}</span>`;
     const taskHtml = task => {
         const url = safeUrl(task.url);
         const statusClass = task.completed === true ? 'done' : task.completed === false ? 'pending' : 'unknown';
-        return `<article class="task"><div class="task-title">${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}</div><div class="task-meta"><span class="course-name">${esc(courseName(task))}</span><span class="badge">${esc(task.typeLabel)}</span><span class="badge ${statusClass}">${esc(task.statusLabel || '状态未知')}</span></div><div class="task-foot">${deadlineHtml(task)}<button class="ignore" data-ignore="${esc(task.key)}" aria-label="忽略 ${esc(task.title)}" ${model.loading ? 'disabled' : ''}>忽略</button></div>${url ? `<div class="link-label">${esc(task.linkLabel || '官方详情页')} ↗</div>` : ''}</article>`;
+        return `<article class="task"><div class="task-title" title="${esc(task.title)}">${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}</div><div class="task-meta"><span class="course-name">${esc(courseName(task))}</span><span class="badge">${esc(task.typeLabel)}</span><span class="badge ${statusClass}">${esc(task.statusLabel || '状态未知')}</span></div><div class="task-foot">${deadlineHtml(task)}<button class="ignore" data-ignore="${esc(task.key)}" aria-label="忽略 ${esc(task.title)}" ${model.loading ? 'disabled' : ''}>忽略</button></div>${url ? `<span class="link-label">${esc(task.linkLabel || '官方详情页')} ↗</span>` : ''}</article>`;
     };
     function emptyHtml(kind) {
         if (model.loading) return '<div class="empty"><span class="loading-dot"></span>正在读取官方数据…</div>';
@@ -260,20 +355,19 @@ function createDashboardUI(actions) {
     }
     function renderCards() {
         const scrolls = Object.fromEntries([...root.querySelectorAll('.list')].map(list => [list.id, list.scrollTop]));
-        const ignored = new Set(ignoredKeys());
-        const todo = new Set(model.todoKeys);
+        const ignored = new Set(ignoredKeys()), todo = new Set(model.todoKeys);
         const tasks = model.tasks.filter(task => !ignored.has(task.key) && matches(task));
         const now = Date.now();
         const taskRank = task => task.completed === true ? 3 : !task.due ? 1 : task.due < now ? 2 : 0;
         const sorted = tasks.slice().sort((a, b) => taskRank(a) - taskRank(b) || (a.completed === true && b.completed === true ? (b.due || 0) - (a.due || 0) : (a.due || Infinity) - (b.due || Infinity)) || String(a.title).localeCompare(String(b.title), 'zh-CN'));
         const panels = [
-            ['todo', '待办任务', '#5b8ff4', '官方待办，含已逾期未完成项', sorted.filter(task => todo.has(task.key))],
+            ['todo', '待办任务', '#528cf2', '官方待办 · 按截止时间排序', sorted.filter(task => todo.has(task.key))],
             ['homework', '全部作业', '#efb43d', '含作业与课件（含课件练习）', sorted.filter(task => task.category === 'homework')],
-            ['exam', '全部考试', '#e76b70', '含已发布考试与测验', sorted.filter(task => task.category === 'exam')],
+            ['exam', '全部考试', '#e66f75', '含已发布考试与测验', sorted.filter(task => task.category === 'exam')],
             ['course', '课程任务', '#77bf51', '当前课程已发布教学单元', sorted],
-            ['progress', '课程进度', '#8663ca', '雨课堂官方进度 · 不受本机忽略影响', null]
+            ['progress', '课程进度', '#8965c8', '雨课堂官方进度 · 不受本机忽略影响', null]
         ];
-        $('#cards').innerHTML = panels.map(([key, title, color, subtitle, items]) => `<section id="section-${key}" class="card ${key === 'progress' ? 'progress-card' : ''}" style="--accent:${color}"><header class="card-head"><div><h2><span class="dot"></span>${title}${items ? `<span class="count">${items.length}</span>` : ''}</h2><div class="card-sub">${subtitle}</div></div><button data-refresh title="刷新官方数据" aria-label="刷新${title}" ${model.loading ? 'disabled' : ''}>↻</button></header><div id="list-${key}" class="list">${items ? items.length ? items.map(taskHtml).join('') : emptyHtml(key) : progressHtml()}</div></section>`).join('');
+        $('#cards').innerHTML = panels.map(([key, title, color, subtitle, items]) => `<section id="section-${key}" class="card ${key === 'progress' ? 'progress-card' : ''}" style="--accent:${color}"><header class="card-head"><div><h2><span class="dot"></span>${title}${items ? `<span class="count">${items.length}</span>` : ''}</h2><div class="card-sub">${subtitle}</div></div><button class="refresh-card" data-refresh title="刷新官方数据" aria-label="刷新${title}" ${model.loading ? 'disabled' : ''}>↻</button></header><div id="list-${key}" class="list">${items ? items.length ? items.map(taskHtml).join('') : emptyHtml(key) : progressHtml()}</div></section>`).join('');
         for (const list of root.querySelectorAll('.list')) list.scrollTop = scrolls[list.id] || 0;
         renderIgnored();
         updateCountdowns();
@@ -281,45 +375,47 @@ function createDashboardUI(actions) {
     function renderIgnored() {
         const panel = $('#ignored-panel');
         if (!showIgnored) { panel.innerHTML = ''; return; }
-        const allIgnored = ignoredKeys();
-        const tasks = model.tasks.filter(task => allIgnored.includes(task.key));
+        const allIgnored = ignoredKeys(), tasks = model.tasks.filter(task => allIgnored.includes(task.key));
         const knownKeys = new Set(tasks.map(task => task.key));
         const rows = tasks.map(task => `<div class="ignored-row"><span>${esc(task.title)}<br><span class="subtle">${esc(courseName(task))} · ${model.ignored.includes(task.key) ? '手动忽略' : `自动忽略：${esc(model.autoIgnoreReasons[task.key] || '匹配规则')}`}</span></span><button data-restore="${esc(task.key)}" ${model.loading ? 'disabled' : ''}>恢复</button></div>`);
         for (const key of model.ignored.filter(key => !knownKeys.has(key))) rows.push(`<div class="ignored-row"><span class="subtle">当前未读取到的已忽略任务</span><button data-restore="${esc(key)}" ${model.loading ? 'disabled' : ''}>恢复</button></div>`);
         panel.innerHTML = `<section class="ignored-panel"><div class="ignored-head">已忽略 ${allIgnored.length} 项 · 手动 ${model.ignored.length} · 自动 ${model.autoIgnored.length}<div class="subtle">恢复仅影响本机显示；任务截止或完成状态改变后会重新应用规则。</div></div><div class="ignored-list">${rows.length ? rows.join('') : '<div class="empty">暂无已忽略任务</div>'}</div></section>`;
     }
     function updateCountdowns() {
-        const now = Date.now();
         for (const node of root.querySelectorAll('[data-due]')) {
             const due = Number(node.dataset.due);
             if (!due) { node.textContent = '未提供截止时间'; continue; }
-            const remaining = due - now;
-            const minutes = Math.floor(Math.abs(remaining) / 60000);
+            const remaining = due - Date.now(), minutes = Math.floor(Math.abs(remaining) / 60000);
             const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60), mins = minutes % 60;
             node.textContent = `${remaining < 0 ? '截止已过' : '剩余'} ${days ? `${days}天 ` : ''}${hours}小时 ${mins}分钟`;
             node.classList.toggle('expired', remaining < 0);
-            node.title = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'full', timeStyle: 'short', hour12: false }).format(due);
+            node.title = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full', timeStyle: 'short', hour12: false}).format(due);
         }
     }
     function render(next) {
-        model = { ...model, ...next };
+        model = {...model, ...next};
         if (!model.courses.some(course => String(course.id) === selectedCourse)) selectedCourse = '';
         $('#course-filter').innerHTML = `<option value="">全部当前课程 (${model.courses.length})</option>${model.courses.map(course => `<option value="${esc(course.id)}">${esc(course.name)}</option>`).join('')}`;
         $('#course-filter').value = selectedCourse;
         $('#refresh').disabled = model.loading;
-        $('#refresh').textContent = model.loading ? '正在读取…' : '刷新数据';
+        $('#refresh').textContent = model.loading ? '正在读取…' : '刷新';
         $('#ignored-toggle').textContent = `已忽略 (${ignoredKeys().length})`;
         $('#auto-ignore-expired').checked = model.autoIgnoreExpired;
         $('#auto-ignore-completed').checked = model.autoIgnoreCompleted;
         $('#auto-ignore-expired').disabled = model.loading;
         $('#auto-ignore-completed').disabled = model.loading;
         $('#ignored-toggle').setAttribute('aria-expanded', String(showIgnored));
-        $('#today').textContent = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'full' }).format(new Date());
+        const hour = Number(new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', hour: 'numeric', hour12: false}).formatToParts(new Date()).find(part => part.type === 'hour')?.value || 0) % 24;
+        const greeting = hour < 6 ? '凌晨好' : hour < 12 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+        $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : greeting;
+        $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习仪表盘` : '雨课堂 · 学习仪表盘';
+        $('#today').textContent = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full'}).format(new Date());
         $('#updated').textContent = model.loading ? '正在读取官方数据' : model.updatedAt ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#coverage').textContent = model.coverage || '当前范围：我听的课 · 不含归档课程';
         const warnings = issues();
         $('#notices').innerHTML = `${model.fatal ? `<div class="notice error" role="alert">${esc(model.fatal)}</div>` : ''}${warnings.length ? `<details class="notice" open><summary>部分数据暂不可用 (${warnings.length})</summary><ul>${warnings.map(warning => `<li>${esc(warning)}</li>`).join('')}</ul></details>` : ''}`;
         renderCards();
+        syncNativeMount();
     }
     const reportActionError = error => {
         const notice = document.createElement('div');
@@ -335,26 +431,28 @@ function createDashboardUI(actions) {
         if (button.id === 'refresh' || button.hasAttribute('data-refresh')) run(actions.refresh);
         else if (button.hasAttribute('data-ignore')) run(() => actions.ignore(button.dataset.ignore));
         else if (button.hasAttribute('data-restore')) run(() => actions.restore(button.dataset.restore));
-        else if (button.id === 'ignored-toggle') { showIgnored = !showIgnored; $('#ignored-toggle').setAttribute('aria-expanded', String(showIgnored)); renderIgnored(); }
-        else if (button.id === 'original') { $('.shell').hidden = true; $('#reopen').hidden = false; actions.openOriginal(); }
-        else if (button.id === 'reopen') { $('.shell').hidden = false; $('#reopen').hidden = true; }
-        else if (button.dataset.nav) { $(`#section-${button.dataset.nav}`)?.scrollIntoView({ block: 'start' }); root.querySelectorAll('[data-nav]').forEach(node => node.classList.toggle('active', node === button)); }
+        else if (button.id === 'ignored-toggle') { showIgnored = !showIgnored; button.setAttribute('aria-expanded', String(showIgnored)); renderIgnored(); }
+        else if (button.id === 'settings-toggle') { showSettings = !showSettings; button.setAttribute('aria-expanded', String(showSettings)); $('#settings').hidden = !showSettings; }
     });
     $('#course-filter').addEventListener('change', event => { selectedCourse = event.target.value; renderCards(); });
     $('#search').addEventListener('input', event => { search = event.target.value.trim().toLocaleLowerCase(); renderCards(); });
     $('#auto-ignore-expired').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreExpired', event.target.checked)));
     $('#auto-ignore-completed').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreCompleted', event.target.checked)));
-    setInterval(() => { if (!host.hidden && !$('.shell').hidden) updateCountdowns(); }, 30000);
+    setInterval(() => { if (!host.hidden) updateCountdowns(); }, 30000);
     render(model);
     return {
         render,
-        setVisible(visible) { host.hidden = !visible; if (visible) { $('.shell').hidden = false; $('#reopen').hidden = true; } }
+        setVisible(visible, fromRoute = false) {
+            if (visible && fromRoute && nativeViewRequested) { requestedVisible = false; applyMode(); return; }
+            requestedVisible = !!visible;
+            if (visible) nativeViewRequested = false;
+            syncNativeMount();
+        }
     };
 }
 
-
   if (document.getElementById('ykt-study-dashboard-v1')) return;
-  const model = {loading: false, fatal: '', courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, updatedAt: null, coverage: '', issues: []};
+  const model = {loading: false, fatal: '', profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, updatedAt: null, coverage: '', issues: []};
   let accountKey = null, preferenceKey = null, statePrefix = null, preferences = parsePreferences(null), refreshStarted = 0, initialized = false, lastHome = false;
   const storageListeners = [];
   const home = () => location.origin === ORIGIN && /^\/v2\/web\/index\/?$/.test(location.pathname);
@@ -504,7 +602,7 @@ function createDashboardUI(actions) {
     stopStorageListeners();
     accountKey = preferenceKey = statePrefix = null;
     preferences = parsePreferences(null);
-    Object.assign(model, {loading: true, fatal: '', courses: [], tasks: [], todoKeys: [], ignored: [], updatedAt: null, coverage: '正在读取当前我听的课…', issues: []});
+    Object.assign(model, {loading: true, fatal: '', profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], updatedAt: null, coverage: '正在读取当前我听的课…', issues: []});
     paint();
     try {
       // Identity is used only to separate local ignore settings between accounts.
@@ -518,6 +616,7 @@ function createDashboardUI(actions) {
           preferenceKey = `ykt-study-dashboard:preferences:v1:${id(user?.user_id)}`;
           statePrefix = `ykt-study-dashboard:state:v2:${id(user?.user_id)}:`;
           bindStorage();
+          model.profile.name = typeof user.name === 'string' ? user.name : '';
         } catch { stopStorageListeners(); accountKey = preferenceKey = statePrefix = null; preferences = parsePreferences(null); model.ignored = []; model.issues.push('无法读取本机忽略设置，本次仅保存在当前页面'); }
       } else {
         accountKey = preferenceKey = statePrefix = null; preferences = parsePreferences(null); model.ignored = [];
@@ -525,6 +624,7 @@ function createDashboardUI(actions) {
       }
       const entries = listResult.value.list;
       if (!Array.isArray(entries)) throw new Error('课程列表结构已变化');
+      model.profile.university = entries.map(entry => entry.course?.university_name).find(name => typeof name === 'string' && name) || '';
       for (let index = 0; index < entries.length; index += 2) {
         if (!home()) { model.issues.push('已离开首页，剩余课程未读取'); break; }
         const loaded = await Promise.allSettled(entries.slice(index,index+2).map(loadCourse));
@@ -540,7 +640,7 @@ function createDashboardUI(actions) {
     const atHome = home();
     if (atHome !== lastHome) {
       lastHome = atHome;
-      ui.setVisible(atHome);
+      ui.setVisible(atHome, true);
       if (atHome && !model.loading) refresh();
     }
   }
