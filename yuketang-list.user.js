@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         雨课堂学习仪表盘（独立只读版）
+// @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      1.2.0
-// @description  首页学习仪表盘：待办、作业、考试、课程任务及官方进度；默认忽略过期和已完成任务，仅只读查询。
+// @version      1.3.0
+// @description  首页学习仪表盘：合并待办与课程任务、作业、考试及官方进度；默认忽略过期和已完成任务，仅只读查询。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
 // @supportURL   https://github.com/hikari-666/yuketang-list/issues
@@ -153,31 +153,55 @@
     return {keys, reasons};
   }
   // Network: the only request entry point. GET alone does not imply read-only.
-  function read(pathname, params = {}, context = {}) {
+  let activeReads = 0;
+  const waitingReads = [];
+  let readsScheduled = false;
+  function scheduleReads() {
+    if (readsScheduled) return;
+    readsScheduled = true;
+    Promise.resolve().then(() => {
+      readsScheduled = false;
+      waitingReads.sort((a, b) => a.priority - b.priority);
+      while (activeReads < 12 && waitingReads.length) waitingReads.shift().start();
+    });
+  }
+  async function read(pathname, params = {}, context = {}) {
     if (!isReadPath(pathname)) return Promise.reject(new Error('已拦截非白名单接口'));
     const url = new URL(pathname, ORIGIN);
     for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
     const headers = {Accept: 'application/json', xtbz: 'ykt', 'Xt-Agent': 'web'};
     if (context.id) headers['classroom-id'] = id(context.id);
     if (context.universityId) headers['uv-id'] = headers['university-id'] = id(context.universityId);
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'GET', url: url.href, headers, timeout: 18000,
-        onload(response) {
-          try {
-            const finalUrl = new URL(response.finalUrl || url.href);
-            if (finalUrl.origin !== ORIGIN || finalUrl.pathname !== pathname) throw new Error('登录已过期或请求被重定向，请在官网重新登录');
-            if (response.status < 200 || response.status >= 300) throw new Error(`接口 HTTP ${response.status}`);
-            let json;
-            try { json = JSON.parse(response.responseText); } catch { throw new Error('返回了非 JSON 页面，请确认雨课堂已登录'); }
-            resolve(payload(json));
-          } catch (error) { reject(error); }
-        },
-        onerror: () => reject(new Error('网络请求失败，请稍后刷新')),
-        ontimeout: () => reject(new Error('接口超时，请稍后刷新')),
-        onabort: () => reject(new Error('请求已取消')),
-      });
+    await new Promise(resolve => {
+      const start = () => { activeReads++; resolve(); };
+      // Put todos ahead of detailed history and progress in the browser's connection queue.
+      const priority = pathname.endsWith('/todo_list/') ? 1 : pathname.endsWith('/chapter') ? 2 : pathname.endsWith('/schedule') ? 3 : pathname.endsWith('/study_stat/') ? 4 : 0;
+      waitingReads.push({start, priority});
+      scheduleReads();
     });
+    try {
+      return await new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET', url: url.href, headers, timeout: 18000,
+          onload(response) {
+            try {
+              const finalUrl = new URL(response.finalUrl || url.href);
+              if (finalUrl.origin !== ORIGIN || finalUrl.pathname !== pathname) throw new Error('登录已过期或请求被重定向，请在官网重新登录');
+              if (response.status < 200 || response.status >= 300) throw new Error(`接口 HTTP ${response.status}`);
+              let json;
+              try { json = JSON.parse(response.responseText); } catch { throw new Error('返回了非 JSON 页面，请确认雨课堂已登录'); }
+              resolve(payload(json));
+            } catch (error) { reject(error); }
+          },
+          onerror: () => reject(new Error('网络请求失败，请稍后刷新')),
+          ontimeout: () => reject(new Error('接口超时，请稍后刷新')),
+          onabort: () => reject(new Error('请求已取消')),
+        });
+      });
+    } finally {
+      activeReads--;
+      scheduleReads();
+    }
   }
 
   // Dashboard UI is inserted here when building the single userscript.
@@ -244,7 +268,7 @@ function createDashboardUI(actions) {
         *,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}
         button,input,select{font:inherit}button{cursor:pointer;border:1px solid #dce2ed;border-radius:8px;background:#fff;color:#53617b;padding:7px 11px}button:hover{background:#f2f4fd;border-color:#bdc5e6}button:disabled{cursor:wait;opacity:.55}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #abb9ff;outline-offset:2px}a{color:#5278c9;text-decoration:none}a:hover{text-decoration:underline}
         .shell{min-height:100%;background:#f4f6fa;padding:20px 26px 26px}.school{font-size:13px;font-weight:600;color:#7f8aa0;letter-spacing:.3px;margin:0 0 13px 2px}.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;border-radius:15px;padding:20px 24px;box-shadow:0 3px 15px #23365d04}h1{font-size:25px;line-height:1.35;margin:0;letter-spacing:.3px}.greeting-mark{display:inline-block;margin-right:9px;font-size:24px}.hero-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.date{font-size:13px;color:#8c95a5;margin-right:7px}.primary{background:#4b7ded;border-color:#4b7ded;color:#fff}.primary:hover{background:#396ce0;color:#fff}.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:14px 0 8px}.toolbar input,.toolbar select{min-height:34px;border:1px solid #e0e5ef;border-radius:8px;background:#fff;color:#66738b;padding:6px 10px}.toolbar select{max-width:250px}.toolbar input{min-width:130px;max-width:290px;flex:1}.update{margin-left:auto;color:#98a0b0;font-size:11px}.coverage{font-size:11px;line-height:1.5;color:#8a95a9;margin:0 2px 12px}.settings{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;background:#fff;border:1px solid #e8ebf4;padding:12px 16px;border-radius:12px;margin-bottom:12px;color:#65728a;font-size:12px}.settings label{display:flex;align-items:center;gap:7px}.settings input{accent-color:#625bb2;width:15px;height:15px}.settings-note{color:#9aa4b4;font-size:11px}
-        .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}.card{min-width:0;background:#fff;border-radius:15px;overflow:hidden;box-shadow:0 3px 14px #263c6004;border:1px solid #edf0f6}.card.progress-card{grid-column:span 2}.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 18px 12px;border-bottom:1px solid #eff1f5}.card h2{display:flex;align-items:center;gap:9px;font-size:17px;line-height:1.4;margin:0}.dot{width:8px;height:8px;flex:none;background:var(--accent);border-radius:50%}.count{color:#98a2b4;font-size:11px;font-weight:500;background:#f5f6fa;padding:1px 6px;border-radius:6px}.card-sub{font-size:10px;color:#9ca5b4;margin:4px 0 0 17px}.refresh-card{padding:4px 7px;font-size:15px;border-color:transparent;color:#9aa7bd}.list{height:210px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#dce2ee transparent}.card:nth-child(n+4) .list{height:260px}.task{padding:12px 17px;border-bottom:1px solid #f0f2f6}.task:last-child{border-bottom:0}.task-title{font-size:13px;font-weight:550;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.task-title a{color:#303a50}.task-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:6px 0}.course-name{font-size:11px;color:#95a0b2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{font-size:10px;border-radius:5px;padding:1px 5px;color:#8291a9;background:#f3f5fa}.badge.done{color:#378163;background:#edf8f2}.badge.pending{color:#b2883c;background:#fff7e4}.badge.unknown{color:#9681a4;background:#f7f0fb}.task-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.deadline{font-size:10px;color:#a1a9b7}.countdown{font-size:11px;color:#7a90bd;margin-right:5px;display:block}.countdown.expired{color:#cf9284}.ignore{flex:none;font-size:10px;color:#cb8f9c;background:#fffafb;border-color:#f0dfe5;padding:3px 6px}.ignore:hover{background:#fff1f5}.link-label{display:inline-block;font-size:10px;color:#92a4c5;margin-top:3px}.empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;color:#a5aebb;padding:24px 17px;font-size:12px}.empty-mark{color:#d8deea;font-size:24px}.subtle{color:#9ba6b8;font-size:11px}.loading-dot{width:23px;height:23px;border:3px solid #e8edf8;border-top-color:#829be0;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+        .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}.card{min-width:0;background:#fff;border-radius:15px;overflow:hidden;box-shadow:0 3px 14px #263c6004;border:1px solid #edf0f6}.card.progress-card{grid-column:span 3}.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 18px 12px;border-bottom:1px solid #eff1f5}.card h2{display:flex;align-items:center;gap:9px;font-size:17px;line-height:1.4;margin:0}.dot{width:8px;height:8px;flex:none;background:var(--accent);border-radius:50%}.count{color:#98a2b4;font-size:11px;font-weight:500;background:#f5f6fa;padding:1px 6px;border-radius:6px}.card-sub{font-size:10px;color:#9ca5b4;margin:4px 0 0 17px}.refresh-card{padding:4px 7px;font-size:15px;border-color:transparent;color:#9aa7bd}.list{height:210px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#dce2ee transparent}.card:nth-child(n+4) .list{height:260px}.task{padding:12px 17px;border-bottom:1px solid #f0f2f6}.task:last-child{border-bottom:0}.task-title{font-size:13px;font-weight:550;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.task-title a{color:#303a50}.task-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:6px 0}.course-name{font-size:11px;color:#95a0b2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{font-size:10px;border-radius:5px;padding:1px 5px;color:#8291a9;background:#f3f5fa}.badge.done{color:#378163;background:#edf8f2}.badge.pending{color:#b2883c;background:#fff7e4}.badge.unknown{color:#9681a4;background:#f7f0fb}.task-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.deadline{font-size:10px;color:#a1a9b7}.countdown{font-size:11px;color:#7a90bd;margin-right:5px;display:block}.countdown.expired{color:#cf9284}.ignore{flex:none;font-size:10px;color:#cb8f9c;background:#fffafb;border-color:#f0dfe5;padding:3px 6px}.ignore:hover{background:#fff1f5}.link-label{display:inline-block;font-size:10px;color:#92a4c5;margin-top:3px}.empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;color:#a5aebb;padding:24px 17px;font-size:12px}.empty-mark{color:#d8deea;font-size:24px}.subtle{color:#9ba6b8;font-size:11px}.loading-dot{width:23px;height:23px;border:3px solid #e8edf8;border-top-color:#829be0;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
         .progress-row{padding:16px 20px;border-bottom:1px solid #f0f2f6}.progress-row:last-child{border:0}.progress-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.progress-title{font-size:14px;font-weight:550;color:#44516b}.percent{font-size:20px;font-weight:700;color:#8b70cc;white-space:nowrap}.meter{display:block;width:100%;height:7px;margin:9px 0 6px;border:0;background:#f0f2f7;border-radius:7px;overflow:hidden}.meter::-webkit-progress-bar{background:#eef1f6}.meter::-webkit-progress-value{background:linear-gradient(90deg,#aaa0de,#8773cb);border-radius:7px}.meter::-moz-progress-bar{background:#9781d4;border-radius:7px}.progress-meta{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#9ea9ba}.warning{color:#ba9a69;font-size:11px;margin-top:8px}.notice{padding:11px 14px;margin:10px 0;background:#fff6e9;color:#94723f;border:1px solid #f5e4c5;border-radius:10px;font-size:12px}.notice.error{background:#fff1f1;color:#b06d6d;border-color:#f4d5d5}.notice summary{cursor:pointer}.notice ul{margin:7px 0 0;padding-left:18px}.ignored-panel{background:#fff;border:1px solid #e9edf4;border-radius:12px;overflow:hidden;margin:0 0 14px}.ignored-head{background:#fafbfe;padding:12px 17px;font-size:13px;font-weight:600}.ignored-list{max-height:240px;overflow:auto}.ignored-row{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:10px 17px;border-top:1px solid #f0f2f6;font-size:12px}.ignored-row>span{overflow-wrap:anywhere}.ignored-row button{font-size:11px;padding:5px 9px}
         @media(min-width:1600px){.shell{padding:26px 36px 30px}.hero{padding:23px 28px}.grid{gap:20px}.list{height:230px}.card:nth-child(n+4) .list{height:280px}}
         @media(max-width:1100px){.shell{padding:17px}.hero{padding:18px}.hero h1{font-size:22px}.date{width:100%;text-align:right;font-size:11px}.hero-actions{gap:6px}.card-head{padding:14px}.task{padding:11px 13px}.card h2{font-size:15px}}
@@ -331,15 +355,15 @@ function createDashboardUI(actions) {
     const matches = task => (!selectedCourse || String(task.courseId) === selectedCourse) && (!search || `${task.title} ${courseName(task)}`.toLocaleLowerCase().includes(search));
     const ignoredKeys = () => [...new Set([...model.ignored, ...model.autoIgnored])];
     const deadlineHtml = task => `<span class="deadline"><span class="countdown" data-due="${Number(task.due) || 0}"></span>北京时间截止 ${esc(time(task.due))}</span>`;
-    const taskHtml = task => {
+    const taskHtml = (task, sourceLabel = '') => {
         const url = safeUrl(task.url);
         const statusClass = task.completed === true ? 'done' : task.completed === false ? 'pending' : 'unknown';
-        return `<article class="task"><div class="task-title" title="${esc(task.title)}">${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}</div><div class="task-meta"><span class="course-name">${esc(courseName(task))}</span><span class="badge">${esc(task.typeLabel)}</span><span class="badge ${statusClass}">${esc(task.statusLabel || '状态未知')}</span></div><div class="task-foot">${deadlineHtml(task)}<button class="ignore" data-ignore="${esc(task.key)}" aria-label="忽略 ${esc(task.title)}" ${model.loading ? 'disabled' : ''}>忽略</button></div>${url ? `<span class="link-label">${esc(task.linkLabel || '官方详情页')} ↗</span>` : ''}</article>`;
+        return `<article class="task"><div class="task-title" title="${esc(task.title)}">${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}</div><div class="task-meta"><span class="course-name">${esc(courseName(task))}</span><span class="badge">${esc(task.typeLabel)}</span>${sourceLabel ? `<span class="badge">${esc(sourceLabel)}</span>` : ''}<span class="badge ${statusClass}">${esc(task.statusLabel || '状态未知')}</span></div><div class="task-foot">${deadlineHtml(task)}<button class="ignore" data-ignore="${esc(task.key)}" aria-label="忽略 ${esc(task.title)}" ${model.loading ? 'disabled' : ''}>忽略</button></div>${url ? `<span class="link-label">${esc(task.linkLabel || '官方详情页')} ↗</span>` : ''}</article>`;
     };
     function emptyHtml(kind) {
         if (model.loading) return '<div class="empty"><span class="loading-dot"></span>正在读取官方数据…</div>';
         if (model.fatal || issues().length) return '<div class="empty"><span class="empty-mark">· · ·</span>当前范围暂未读取到记录。<br>部分数据无法获取，请查看上方提示。</div>';
-        const message = search || selectedCourse ? '当前筛选下暂无记录' : kind === 'todo' ? '当前课程暂无待办任务' : '当前课程暂无记录';
+        const message = search || selectedCourse ? '当前筛选下暂无记录' : kind === 'todo' ? '当前课程暂无待办或课程任务' : '当前课程暂无记录';
         return `<div class="empty"><span class="empty-mark">✓</span>${message}${ignoredKeys().length ? '<span class="subtle">部分任务已被忽略，可在“已忽略”中恢复。</span>' : ''}</div>`;
     }
     function progressHtml() {
@@ -350,7 +374,7 @@ function createDashboardUI(actions) {
             const url = safeUrl(course.detailUrl);
             const title = url ? `<a class="progress-title" href="${url}" target="_blank" rel="noopener noreferrer">${esc(course.name)}</a>` : `<span class="progress-title">${esc(course.name)}</span>`;
             const units = progress && Number.isFinite(progress.completed) && Number.isFinite(progress.total) ? `${progress.completed}/${progress.total} 个官方学习单元` : '完成单元数未提供';
-            return `<article class="progress-row"><div class="progress-top">${title}<span class="percent">${valid ? `${esc(progress.percent)}%` : '—'}</span></div>${valid ? `<progress class="meter" value="${progress.percent}" max="100" aria-label="${esc(course.name)}官方课程进度"></progress>` : '<div class="warning">官方课程进度暂无法读取</div>'}<div class="progress-meta"><span>${esc(units)}</span>${url ? '<span>课程主页 ↗</span>' : ''}</div></article>`;
+            return `<article class="progress-row"><div class="progress-top">${title}<span class="percent">${valid ? `${esc(progress.percent)}%` : '—'}</span></div>${valid ? `<progress class="meter" value="${progress.percent}" max="100" aria-label="${esc(course.name)}官方课程进度"></progress>` : course.progressLoading ? '<div class="subtle">正在读取官方课程进度…</div>' : '<div class="warning">官方课程进度暂无法读取</div>'}<div class="progress-meta"><span>${esc(units)}</span>${url ? '<span>课程主页 ↗</span>' : ''}</div></article>`;
         }).join('') : emptyHtml('progress');
     }
     function renderCards() {
@@ -361,16 +385,16 @@ function createDashboardUI(actions) {
         const taskRank = task => task.completed === true ? 3 : !task.due ? 1 : task.due < now ? 2 : 0;
         const sorted = tasks.slice().sort((a, b) => taskRank(a) - taskRank(b) || (a.completed === true && b.completed === true ? (b.due || 0) - (a.due || 0) : (a.due || Infinity) - (b.due || Infinity)) || String(a.title).localeCompare(String(b.title), 'zh-CN'));
         const panels = [
-            ['todo', '待办任务', '#528cf2', '官方待办 · 按截止时间排序', sorted.filter(task => todo.has(task.key))],
+            ['todo', '待办与课程任务', '#528cf2', '官方待办与其他课程任务 · 按截止时间排序', sorted],
             ['homework', '全部作业', '#efb43d', '含作业与课件（含课件练习）', sorted.filter(task => task.category === 'homework')],
             ['exam', '全部考试', '#e66f75', '含已发布考试与测验', sorted.filter(task => task.category === 'exam')],
-            ['course', '课程任务', '#77bf51', '当前课程已发布教学单元', sorted],
             ['progress', '课程进度', '#8965c8', '雨课堂官方进度 · 不受本机忽略影响', null]
         ];
-        $('#cards').innerHTML = panels.map(([key, title, color, subtitle, items]) => `<section id="section-${key}" class="card ${key === 'progress' ? 'progress-card' : ''}" style="--accent:${color}"><header class="card-head"><div><h2><span class="dot"></span>${title}${items ? `<span class="count">${items.length}</span>` : ''}</h2><div class="card-sub">${subtitle}</div></div><button class="refresh-card" data-refresh title="刷新官方数据" aria-label="刷新${title}" ${model.loading ? 'disabled' : ''}>↻</button></header><div id="list-${key}" class="list">${items ? items.length ? items.map(taskHtml).join('') : emptyHtml(key) : progressHtml()}</div></section>`).join('');
+        $('#cards').innerHTML = panels.map(([key, title, color, subtitle, items]) => `<section id="section-${key}" class="card ${key === 'progress' ? 'progress-card' : ''}" style="--accent:${color}"><header class="card-head"><div><h2><span class="dot"></span>${title}${items ? `<span class="count">${items.length}</span>` : ''}</h2><div class="card-sub">${subtitle}</div></div><button class="refresh-card" data-refresh title="刷新官方数据" aria-label="刷新${title}" ${model.loading ? 'disabled' : ''}>↻</button></header><div id="list-${key}" class="list">${items ? items.length ? items.map(task => taskHtml(task, key === 'todo' ? todo.has(task.key) ? '官方待办' : '课程任务' : '')).join('') : emptyHtml(key) : progressHtml()}</div></section>`).join('');
         for (const list of root.querySelectorAll('.list')) list.scrollTop = scrolls[list.id] || 0;
         renderIgnored();
         updateCountdowns();
+        updateRefreshControls();
     }
     function renderIgnored() {
         const panel = $('#ignored-panel');
@@ -392,13 +416,23 @@ function createDashboardUI(actions) {
             node.title = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full', timeStyle: 'short', hour12: false}).format(due);
         }
     }
+    let cooldownTimer;
+    function updateRefreshControls() {
+        clearTimeout(cooldownTimer);
+        const remaining = Math.max(0, (model.refreshAvailableAt || 0) - Date.now());
+        const blocked = model.loading || remaining > 0;
+        $('#refresh').disabled = blocked;
+        $('#refresh').setAttribute('aria-busy', String(model.loading));
+        const tasksReady = model.taskCoursesTotal > 0 && model.taskCoursesLoaded === model.taskCoursesTotal;
+        $('#refresh').textContent = model.loading ? tasksReady ? '任务已更新' : '正在读取…' : remaining > 0 ? `${Math.ceil(remaining / 1000)}秒后刷新` : '刷新';
+        for (const button of root.querySelectorAll('[data-refresh]')) button.disabled = blocked;
+        if (!model.loading && remaining > 0) cooldownTimer = setTimeout(updateRefreshControls, Math.min(remaining, 1000));
+    }
     function render(next) {
         model = {...model, ...next};
         if (!model.courses.some(course => String(course.id) === selectedCourse)) selectedCourse = '';
         $('#course-filter').innerHTML = `<option value="">全部当前课程 (${model.courses.length})</option>${model.courses.map(course => `<option value="${esc(course.id)}">${esc(course.name)}</option>`).join('')}`;
         $('#course-filter').value = selectedCourse;
-        $('#refresh').disabled = model.loading;
-        $('#refresh').textContent = model.loading ? '正在读取…' : '刷新';
         $('#ignored-toggle').textContent = `已忽略 (${ignoredKeys().length})`;
         $('#auto-ignore-expired').checked = model.autoIgnoreExpired;
         $('#auto-ignore-completed').checked = model.autoIgnoreCompleted;
@@ -410,7 +444,7 @@ function createDashboardUI(actions) {
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : greeting;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习仪表盘` : '雨课堂 · 学习仪表盘';
         $('#today').textContent = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full'}).format(new Date());
-        $('#updated').textContent = model.loading ? '正在读取官方数据' : model.updatedAt ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
+        $('#updated').textContent = model.loading ? model.taskCoursesTotal > 0 && model.taskCoursesLoaded === model.taskCoursesTotal ? '任务已更新，课程进度继续读取中…' : '正在读取官方数据' : model.updatedAt ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#coverage').textContent = model.coverage || '当前范围：我听的课 · 不含归档课程';
         const warnings = issues();
         $('#notices').innerHTML = `${model.fatal ? `<div class="notice error" role="alert">${esc(model.fatal)}</div>` : ''}${warnings.length ? `<details class="notice" open><summary>部分数据暂不可用 (${warnings.length})</summary><ul>${warnings.map(warning => `<li>${esc(warning)}</li>`).join('')}</ul></details>` : ''}`;
@@ -455,6 +489,8 @@ function createDashboardUI(actions) {
   const model = {loading: false, fatal: '', profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, updatedAt: null, coverage: '', issues: []};
   let accountKey = null, preferenceKey = null, statePrefix = null, preferences = parsePreferences(null), refreshStarted = 0, initialized = false, lastHome = false;
   const storageListeners = [];
+  const courseInfoCache = new Map();
+  let cachedAccount = null;
   const home = () => location.origin === ORIGIN && /^\/v2\/web\/index\/?$/.test(location.pathname);
   const ui = createDashboardUI({refresh, ignore: key => saveIgnore(key, true), restore: key => saveIgnore(key, false), setAutoIgnore, openOriginal: () => {}});
   ui.setVisible(false);
@@ -538,15 +574,21 @@ function createDashboardUI(actions) {
     paint();
   }
   async function loadCourse(entry) {
-    const course = {id: id(entry.classroom_id), name: entry.course?.name || entry.name || '未命名课程', detailUrl: `${ORIGIN}/v2/web/studentLog/${id(entry.classroom_id)}`, progress: null, warnings: []};
+    const course = {id: id(entry.classroom_id), name: entry.course?.name || entry.name || '未命名课程', detailUrl: `${ORIGIN}/v2/web/studentLog/${id(entry.classroom_id)}`, progress: null, progressLoading: true, warnings: []};
     model.courses.push(course);
     let info;
-    try { info = await read(`/v2/api/web/classrooms/${course.id}`, {role: 5}, course); }
-    catch (error) { course.warnings.push(`课程信息：${error.message}`); paint(); return; }
+    try {
+      const cached = courseInfoCache.get(course.id);
+      if (cachedAccount && cached && cached.expiresAt > Date.now()) info = cached.value;
+      else {
+        info = await read(`/v2/api/web/classrooms/${course.id}`, {role: 5}, course);
+        if (cachedAccount) courseInfoCache.set(course.id, {value: info, expiresAt: Date.now() + 120000});
+      }
+    } catch (error) { courseInfoCache.delete(course.id); course.progressLoading = false; course.warnings.push(`课程信息：${error.message}`); return; }
     const context = {id: course.id, universityId: info.uv_id};
     let sku;
     try { sku = id(info.sku_id || info.free_sku_id); }
-    catch { course.warnings.push('官网未提供课程资源标识，待办和进度无法读取'); }
+    catch { courseInfoCache.delete(course.id); course.warnings.push('官网未提供课程资源标识，待办和进度无法读取'); }
     const base = sku ? `/c27/online_courseware/course/classroom/${course.id}/${sku}` : null;
     const jobs = [
       ['章节', () => read('/mooc-api/v1/lms/learn/course/chapter', {cid: course.id}, context)],
@@ -554,59 +596,98 @@ function createDashboardUI(actions) {
       ['待办', () => base ? read(`${base}/todo_list/`, {client_type: 'web'}, context) : Promise.reject(new Error('缺少资源标识'))],
       ['进度', () => base ? read(`${base}/study_stat/`, {}, context) : Promise.reject(new Error('缺少资源标识'))],
     ];
-    // Two courses at a time, four independent reads each. No retries or polling.
-    const results = await Promise.allSettled(jobs.map(([, job]) => job()));
-    results.forEach((result, index) => { if (result.status === 'rejected') course.warnings.push(`${jobs[index][0]}：${result.reason.message}`); });
-    const value = index => results[index].status === 'fulfilled' ? results[index].value : null;
-    let leaves = [], schedules = null, todos = [];
-    try { if (value(0)) leaves = chapterLeaves(value(0)); } catch (error) { course.warnings.push(error.message); }
-    if (value(1)) {
-      if (value(1).leaf_schedules && typeof value(1).leaf_schedules === 'object' && !Array.isArray(value(1).leaf_schedules)) schedules = value(1).leaf_schedules;
-      else course.warnings.push('完成状态结构已变化');
-    }
-    if (value(2)) {
-      if (Array.isArray(value(2).result)) {
-        todos = value(2).result;
-        const expected = number(value(2).count?.total);
-        if (expected !== null && expected !== todos.length) course.warnings.push('待办条数不一致，可能未完整返回');
-      } else course.warnings.push('待办列表结构已变化');
-    }
-    if (value(3)) {
-      course.progress = progressFrom(value(3));
-      if (!course.progress) course.warnings.push('官网未返回有效课程进度，无法读取');
-    }
-    const todoMap = new Map();
-    for (const item of todos) {
-      try { todoMap.set(id(item.leaf_id), item); } catch { course.warnings.push('部分待办缺少任务标识，未能展示'); }
-    }
-    const seen = new Set();
-    for (const leaf of leaves) {
-      if (seen.has(String(leaf.id))) continue;
-      seen.add(String(leaf.id));
-      model.tasks.push(taskFrom(leaf, course, schedules, todoMap.get(String(leaf.id))));
-    }
-    for (const [leafId, item] of todoMap) {
-      const key = `${course.id}:${leafId}`;
-      model.todoKeys.push(key);
-      if (!seen.has(leafId)) {
-        model.tasks.push(taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, schedules, item));
-        course.warnings.push('部分待办未出现在章节中，已保留；历史栏目可能不完整');
+    // Three courses share at most twelve in-flight reads. No retries or polling.
+    const requests = jobs.map(([, job]) => job());
+    let tasksComplete = false;
+    async function previewTodos() {
+      const [result] = await Promise.allSettled([requests[2]]);
+      if (tasksComplete || result.status !== 'fulfilled' || !Array.isArray(result.value.result)) return;
+      const seen = new Set();
+      for (const item of result.value.result) {
+        if (number(item.type) === null || typeof item.name !== 'string') continue;
+        let leafId;
+        try { leafId = id(item.leaf_id); } catch { continue; }
+        if (seen.has(leafId)) continue;
+        seen.add(leafId);
+        const task = taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, null, item);
+        model.tasks.push(task);
+        model.todoKeys.push(task.key);
       }
+      if (seen.size) { model.coverage = '官方待办已先显示，其余课程数据继续读取中…'; paint(); }
     }
-    paint();
+    async function loadTasks() {
+      const results = await Promise.allSettled(requests.slice(0, 3));
+      tasksComplete = true;
+      if (results.some(result => result.status === 'rejected')) courseInfoCache.delete(course.id);
+      results.forEach((result, index) => { if (result.status === 'rejected') course.warnings.push(`${jobs[index][0]}：${result.reason.message}`); });
+      const value = index => results[index].status === 'fulfilled' ? results[index].value : null;
+      let leaves = [], schedules = null, todos = [];
+      try { if (value(0)) leaves = chapterLeaves(value(0)); } catch (error) { course.warnings.push(error.message); }
+      if (value(1)) {
+        if (value(1).leaf_schedules && typeof value(1).leaf_schedules === 'object' && !Array.isArray(value(1).leaf_schedules)) schedules = value(1).leaf_schedules;
+        else course.warnings.push('完成状态结构已变化');
+      }
+      if (value(2)) {
+        if (Array.isArray(value(2).result)) {
+          todos = value(2).result;
+          const expected = number(value(2).count?.total);
+          if (expected !== null && expected !== todos.length) course.warnings.push('待办条数不一致，可能未完整返回');
+        } else course.warnings.push('待办列表结构已变化');
+      }
+      const todoMap = new Map();
+      for (const item of todos) {
+        try { todoMap.set(id(item.leaf_id), item); } catch { course.warnings.push('部分待办缺少任务标识，未能展示'); }
+      }
+      const seen = new Set();
+      const tasks = [], todoKeys = [];
+      for (const leaf of leaves) {
+        if (seen.has(String(leaf.id))) continue;
+        seen.add(String(leaf.id));
+        tasks.push(taskFrom(leaf, course, schedules, todoMap.get(String(leaf.id))));
+      }
+      for (const [leafId, item] of todoMap) {
+        const key = `${course.id}:${leafId}`;
+        todoKeys.push(key);
+        if (!seen.has(leafId)) {
+          tasks.push(taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, schedules, item));
+          course.warnings.push('部分待办未出现在章节中，已保留；历史栏目可能不完整');
+        }
+      }
+      model.tasks = model.tasks.filter(task => task.courseId !== course.id).concat(tasks);
+      model.todoKeys = model.todoKeys.filter(key => !key.startsWith(`${course.id}:`)).concat(todoKeys);
+      model.taskCoursesLoaded++;
+      paint();
+    }
+    async function loadProgress() {
+      const [result] = await Promise.allSettled([requests[3]]);
+      course.progressLoading = false;
+      if (result.status === 'fulfilled') {
+        course.progress = progressFrom(result.value);
+        if (!course.progress) { courseInfoCache.delete(course.id); course.warnings.push('官网未返回有效课程进度，无法读取'); }
+      } else {
+        courseInfoCache.delete(course.id);
+        course.warnings.push(`进度：${result.reason.message}`);
+      }
+      paint();
+    }
+    const results = await Promise.allSettled([previewTodos(), loadTasks(), loadProgress()]);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) { courseInfoCache.delete(course.id); throw failure.reason; }
   }
   async function refresh() {
     if (model.loading || !home()) return;
     if (Date.now() - refreshStarted < 5000) return;
     refreshStarted = Date.now();
+    model.refreshAvailableAt = refreshStarted + 5000;
     stopStorageListeners();
     accountKey = preferenceKey = statePrefix = null;
     preferences = parsePreferences(null);
-    Object.assign(model, {loading: true, fatal: '', profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], updatedAt: null, coverage: '正在读取当前我听的课…', issues: []});
+    Object.assign(model, {loading: true, fatal: '', taskCoursesLoaded: 0, taskCoursesTotal: 0, profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], updatedAt: null, coverage: '正在读取当前我听的课…', issues: []});
     paint();
     try {
-      // Identity is used only to separate local ignore settings between accounts.
-      // No Cookies, credentials, course signs or response caches are stored.
+      // Identity scopes local settings and supplies the displayed name.
+      // Course metadata stays only in this tab for two minutes; learning data is fetched afresh.
+      // No Cookies, credentials or course responses are persisted.
       const [userResult, listResult] = await Promise.allSettled([read('/v2/api/web/userinfo'), read('/v2/api/web/courses/list', {identity: 2})]);
       if (listResult.status === 'rejected') throw listResult.reason;
       if (userResult.status === 'fulfilled') {
@@ -622,18 +703,31 @@ function createDashboardUI(actions) {
         accountKey = preferenceKey = statePrefix = null; preferences = parsePreferences(null); model.ignored = [];
         model.issues.push('未能核对账号，忽略操作仅在当前页面生效');
       }
+      if (!accountKey || cachedAccount !== accountKey) courseInfoCache.clear();
+      cachedAccount = accountKey;
       const entries = listResult.value.list;
       if (!Array.isArray(entries)) throw new Error('课程列表结构已变化');
+      model.taskCoursesTotal = entries.length;
       model.profile.university = entries.map(entry => entry.course?.university_name).find(name => typeof name === 'string' && name) || '';
-      for (let index = 0; index < entries.length; index += 2) {
-        if (!home()) { model.issues.push('已离开首页，剩余课程未读取'); break; }
-        const loaded = await Promise.allSettled(entries.slice(index,index+2).map(loadCourse));
-        loaded.forEach(result => { if (result.status === 'rejected') model.issues.push(`部分课程未能读取：${result.reason.message}`); });
+      let next = 0, loaded = 0;
+      async function loadNext() {
+        while (next < entries.length && home()) {
+          const entry = entries[next++];
+          try { await loadCourse(entry); }
+          catch (error) { model.issues.push(`部分课程未能读取：${error.message}`); }
+          loaded++;
+          model.coverage = `正在读取课程 ${loaded}/${entries.length} 门；已取得的数据会先显示。`;
+          paint();
+        }
       }
+      // Reuse a free slot immediately instead of waiting for a whole pair of courses.
+      const workers = await Promise.allSettled([loadNext(), loadNext(), loadNext()]);
+      workers.forEach(result => { if (result.status === 'rejected') model.issues.push(`部分课程未能读取：${result.reason.message}`); });
+      if (next < entries.length) model.issues.push('已离开首页，剩余课程未读取');
       model.coverage = `当前「我听的课」${entries.length} 门；不含归档课程。作业栏含课件及练习；考试含测验。`;
       model.updatedAt = Date.now();
       initialized = true;
-    } catch (error) { model.fatal = error.message; }
+    } catch (error) { courseInfoCache.clear(); cachedAccount = null; model.fatal = error.message; }
     finally { model.loading = false; paint(); }
   }
   function checkRoute() {

@@ -82,7 +82,9 @@ for (const path of ['/v2/api/web/userinfo','/v2/api/web/courses/list','/v2/api/w
 for (const path of ['/mooc-api/v1/lms/learn/user_article_finish/1/','/c27/online_courseware/schedule/clear_classroom_study_records/100/','/v2/api/web/quiz/start_quiz','/api/lesson/web_check_in','/v2/api/web/cards/view_record','/v2/api/web/classrooms/100/edit','//evil.test/','https://evil.test','/v2/api/web/classrooms/0','/v2/api/web/classrooms/1/../edit']) equal(api.isReadPath(path), false, 'Read-only whitelist rejects mutation-capable GET paths');
 
 async function networkChecks() {
-  const networkSource = source.slice(source.indexOf('  function read('), source.indexOf('  // Dashboard UI'));
+  const networkStart = source.indexOf('  // Network:'), networkEnd = source.indexOf('  // Dashboard UI');
+  assert.ok(networkStart > 0 && networkEnd > networkStart, 'Production network boundary is present');
+  const networkSource = source.slice(networkStart, networkEnd);
   let requests = [], response = {status:200,finalUrl:'https://www.yuketang.cn/v2/api/web/userinfo',responseText:JSON.stringify({errcode:0,data:[]})};
   sandbox.GM_xmlhttpRequest = details => { requests.push(details); details.onload(response); };
   vm.runInContext(`${networkSource}\nthis.read = read;`, sandbox);
@@ -103,6 +105,52 @@ async function networkChecks() {
   await assert.rejects(sandbox.read('/v2/api/web/userinfo'), /HTTP 403/); checks++;
   response = {...response,status:200,responseText:JSON.stringify({success:false,msg:'XTBZ IS REQUIRED',data:{}})};
   await assert.rejects(sandbox.read('/v2/api/web/userinfo'), /XTBZ IS REQUIRED/); checks++;
+  for (const firstStatus of [200, 503]) {
+    requests = [];
+    const pending = [];
+    let active = 0, maximum = 0;
+    sandbox.GM_xmlhttpRequest = details => {
+      requests.push(details);
+      pending.push(details);
+      active++;
+      maximum = Math.max(maximum, active);
+    };
+    const resultsPromise = Promise.allSettled(Array.from({length: 13}, (_, index) => sandbox.read('/v2/api/web/userinfo', {probe: index})));
+    for (let index = 0; index < 20; index++) await Promise.resolve();
+    equal(requests.length, 12, 'The thirteenth read waits for a shared request slot');
+    equal(active, 12);
+    equal(maximum, 12);
+    const reply = (details, status = 200) => {
+      active--;
+      details.onload({status, finalUrl: details.url, responseText: JSON.stringify({errcode: 0, data: []})});
+    };
+    reply(pending.shift(), firstStatus);
+    for (let index = 0; index < 20; index++) await Promise.resolve();
+    equal(requests.length, 13, `HTTP ${firstStatus} frees a slot for the queued read`);
+    equal(active, 12);
+    equal(maximum, 12, 'Releasing a slot cannot exceed the shared limit');
+    for (const details of pending.splice(0)) reply(details);
+    const results = await resultsPromise;
+    equal(results.filter(result => result.status === 'rejected').length, firstStatus === 503 ? 1 : 0);
+    if (firstStatus === 503) {await assert.rejects(Promise.reject(results[0].reason), /HTTP 503/); checks++;}
+    equal(active, 0);
+    equal(requests.length, 13);
+    equal(new Set(requests.map(request => request.url)).size, 13, 'Queued requests are not duplicated or retried');
+  }
+  requests = [];
+  sandbox.GM_xmlhttpRequest = details => {requests.push(details);};
+  const reversedPaths = [
+    '/c27/online_courseware/course/classroom/100/200/study_stat/',
+    '/mooc-api/v1/lms/learn/course/schedule',
+    '/mooc-api/v1/lms/learn/course/chapter',
+    '/c27/online_courseware/course/classroom/100/200/todo_list/',
+  ];
+  const orderedResults = Promise.allSettled(reversedPaths.map(pathname => sandbox.read(pathname)));
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+  equal(requests.map(request => new URL(request.url).pathname), [...reversedPaths].reverse(), 'Todo, chapter and schedule dispatch before progress even when called in reverse order');
+  equal(new Set(requests.map(request => request.url)).size, 4, 'Prioritization dispatches each read exactly once');
+  for (const details of requests) details.onload({status: 200, finalUrl: details.url, responseText: JSON.stringify({success: true, data: {}})});
+  equal((await orderedResults).filter(result => result.status === 'fulfilled').length, 4);
   console.log(`${checks} assertions passed: data parsing, genuine empty results, unknown state, read-only paths, links and login/network errors.`);
 }
 networkChecks().catch(error => { console.error(error); process.exitCode=1; });

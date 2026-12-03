@@ -7,10 +7,17 @@ const ui=factory({refresh(){},ignore(){},restore(){},setAutoIgnore(){}},loc);
 const now=Date.now(),day=86400000,link='https://www.yuketang.cn/v2/web/index';
 const model={loading:false,fatal:'',profile:{name:'演示同学',university:'示例大学（合成演示）'},updatedAt:now,coverage:'合成演示数据，不来自任何真实账号或课程。',issues:[],ignored:[],autoIgnored:[],autoIgnoreReasons:{},autoIgnoreExpired:true,autoIgnoreCompleted:true,courses:[{id:'1',name:'示例课程 A',detailUrl:link,progress:{percent:68.5,completed:37,total:54},warnings:[]},{id:'2',name:'示例课程 B',detailUrl:link,progress:{percent:85,completed:17,total:20},warnings:[]}],tasks:[{key:'1:1',courseId:'1',title:'本周作业：知识回顾与章节练习',typeLabel:'作业',category:'homework',due:now+day*3,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'},{key:'2:2',courseId:'2',title:'阶段考试：单元学习检查',typeLabel:'考试',category:'exam',due:now+day*5,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'},{key:'1:3',courseId:'1',title:'学习材料：下节课预习资料',typeLabel:'图文',category:'course',due:now+day*6,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'}],todoKeys:['1:1','2:2','1:3']};
 const checks=[];function check(ok,name){checks.push({name,ok:!!ok});if(!ok)throw new Error(name)}
-try{
+(async()=>{try{
  const native=document.querySelector('.index__view'),originalMenu=document.querySelector('ul'),course=originalMenu.querySelector('li:not(.ykt-dashboard-nav)');let originalClicks=0;course.addEventListener('click',()=>originalClicks++);
  ui.render(model);ui.setVisible(true,true);const host=document.getElementById('ykt-study-dashboard-v1'),r=host.shadowRoot;
- check(!host.hidden&&r.querySelectorAll('.card').length===5,'five panels appear without clicking');
+ check(!host.hidden&&r.querySelectorAll('.card').length===4,'four panels appear without clicking');
+ check(r.querySelector('#section-todo h2').textContent.includes('待办与课程任务')&&!r.querySelector('#section-course'),'todo and course tasks share one panel');
+ model.todoKeys=['1:1','2:2'];ui.render(model);
+ const merged=[...r.querySelectorAll('#list-todo [data-ignore]')].map(x=>x.dataset.ignore);
+ check(merged.length===3&&new Set(merged).size===3&&r.querySelector('#list-todo [data-ignore="1:3"]').closest('.task').textContent.includes('课程任务'),'merged panel keeps non-todo tasks once and labels sources');
+ const savedProgress=model.courses[0].progress;model.courses[0].progress=null;model.courses[0].progressLoading=true;ui.render(model);
+ check(r.querySelector('#list-progress .progress-row').textContent.includes('正在读取官方课程进度')&&!r.querySelector('#list-progress .progress-row').textContent.includes('暂无法读取'),'pending progress is not a failed or fabricated value');
+ model.courses[0].progress=savedProgress;model.courses[0].progressLoading=false;ui.render(model);
  check(host.parentElement.classList.contains('viewContainer'),'mounted inside native content');
  check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'one native dashboard entry');
  check(!r.querySelector('#reopen')&&!r.querySelector('#original'),'no floating opener or separate original page');
@@ -20,8 +27,11 @@ try{
  model.profile.name='<img id="unsafe" onerror="alert(1)">';ui.render(model);check(!document.querySelector('#unsafe')&&r.querySelector('#greeting').textContent.includes('<img'),'profile is text not HTML');
  model.profile.name='演示同学';model.loading=true;ui.render(model);check([...r.querySelectorAll('[data-ignore]')].every(b=>b.disabled),'ignore disabled while loading');
  model.loading=false;for(let i=0;i<4;i++)ui.render(model);check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'render does not duplicate native entry');
- const rects=[...r.querySelectorAll('.card')].map(x=>x.getBoundingClientRect());check(rects.every(x=>x.top<innerHeight),'all five card headings visible on desktop');
+ model.refreshAvailableAt=Date.now()+200;ui.render(model);check(r.querySelector('#refresh').disabled&&r.querySelector('#refresh').textContent.includes('秒后刷新')&&[...r.querySelectorAll('[data-refresh]')].every(b=>b.disabled),'cooldown blocks every refresh button with feedback');
+ await new Promise(resolve=>setTimeout(resolve,250));check(!r.querySelector('#refresh').disabled&&[...r.querySelectorAll('[data-refresh]')].every(b=>!b.disabled),'cooldown ends without a full render');
+ const rects=[...r.querySelectorAll('.card')].map(x=>x.getBoundingClientRect());check(rects.every(x=>x.top<innerHeight),'all four card headings visible on desktop');
  document.title='PASS '+checks.length;
 }catch(e){document.title='FAIL '+e.message}
 const result=document.createElement('pre');result.id='ui-check-result';result.hidden=true;result.textContent=JSON.stringify(checks);document.body.appendChild(result);
+})();
 </script>

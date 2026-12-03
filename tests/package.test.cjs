@@ -10,7 +10,7 @@ test('install metadata, update URLs and version stay aligned', () => {
   const source = read('yuketang-list.user.js').replace(/\r\n/g, '\n');
   const metadata = source.slice(0, source.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length) + '\n';
   assert.equal(read('yuketang-list.meta.js').replace(/\r\n/g, '\n'), metadata);
-  assert.match(metadata, /@name\s+雨课堂学习仪表盘（独立只读版）/);
+  assert.match(metadata, /@name\s+雨课堂学习仪表盘\r?\n/);
   assert.match(metadata, /@namespace\s+local\.yuketang\.study-dashboard/);
   assert.equal(metadata.match(/@version\s+(\S+)/)[1], JSON.parse(read('package.json')).version);
   assert.match(metadata, /@author\s+.*Hikari.*OpenAI Codex/);

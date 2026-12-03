@@ -73,12 +73,21 @@ test('saved preference parsing rejects malformed exception records', () => {
 });
 
 const storageHubs = new WeakMap();
-function runtime({account = '101', store = new Map()} = {}) {
+function runtime({account = '101', store = new Map(), courseIds = [100], heldCourses = [], heldPaths = [], todoItems = []} = {}) {
   let clock = now;
   let completion = false;
   let due = now - 1000;
   let currentAccount = account, holdNetwork = false;
   const pendingRequests = [];
+  const heldCourseIds = new Set(heldCourses.map(String));
+  const heldPathnames = new Set(heldPaths), responseStatuses = new Map();
+  let courseInfo = {free_sku_id: 200, course_sign: 'example', uv_id: 300};
+  const activeCourses = new Set(), courseResponses = new Map();
+  let maxActiveCourses = 0;
+  const inFlightRequests = new Set();
+  let maxInFlightRequests = 0;
+  const requestCourse = url => url.pathname.match(/^\/v2\/api\/web\/classrooms\/(\d+)$/)?.[1]
+    || url.pathname.match(/^\/c27\/online_courseware\/course\/classroom\/(\d+)\//)?.[1] || url.searchParams.get('cid');
   const owner = Symbol('tab');
   if (!storageHubs.has(store)) storageHubs.set(store, {listeners: new Map(), tabs: new Map(), nextId: 1});
   const hub = storageHubs.get(store);
@@ -92,8 +101,8 @@ function runtime({account = '101', store = new Map()} = {}) {
   const statePrefix = `ykt-study-dashboard:state:v2:${account}:`;
   const fixture = pathname => {
     if (pathname === '/v2/api/web/userinfo') return {errcode: 0, data: [{user_id: currentAccount, name: 'Example student'}]};
-    if (pathname === '/v2/api/web/courses/list') return {errcode: 0, data: {list: [{classroom_id: 100, course: {name: 'Example course', university_name: 'Example university'}}]}};
-    if (pathname === '/v2/api/web/classrooms/100') return {errcode: 0, data: {free_sku_id: 200, course_sign: 'example', uv_id: 300}};
+    if (pathname === '/v2/api/web/courses/list') return {errcode: 0, data: {list: courseIds.map(classroom_id => ({classroom_id, course: {name: 'Example course', university_name: 'Example university'}}))}};
+    if (/^\/v2\/api\/web\/classrooms\/\d+$/.test(pathname)) return {errcode: 0, data: courseInfo};
     if (pathname.endsWith('/chapter')) return {success: true, data: {course_chapter: [{section_leaf_list: [
       {id: 1, name: 'Expired task', leaf_type: 6, score_deadline: due},
       {id: 2, name: 'Completed task', leaf_type: 5},
@@ -102,9 +111,22 @@ function runtime({account = '101', store = new Map()} = {}) {
       {id: 5, name: 'Future task', leaf_type: 6, score_deadline: now + 20000},
     ]}]} };
     if (pathname.endsWith('/schedule')) return {success: true, data: {leaf_schedules: {1: completion ? 1 : 0, 2: 1, 4: 0, 5: 0}}};
-    if (pathname.endsWith('/todo_list/')) return {success: true, data: {result: [], count: {total: 0}}};
+    if (pathname.endsWith('/todo_list/')) return {success: true, data: {result: todoItems, count: {total: todoItems.length}}};
     if (pathname.endsWith('/study_stat/')) return {success: true, data: {study_progress: 40, unit_progress: {completed: 2, total: 5}}};
     throw new Error(`Unexpected path ${pathname}`);
+  };
+  const respond = (details, status = 200) => {
+    inFlightRequests.delete(details);
+    const url = new URL(details.url), courseId = requestCourse(url);
+    if (courseId) {
+      if (/^\/v2\/api\/web\/classrooms\//.test(url.pathname)) {
+        if (status !== 200) activeCourses.delete(courseId);
+      } else {
+        courseResponses.set(courseId, (courseResponses.get(courseId) || 0) + 1);
+        if (courseResponses.get(courseId) === 4) activeCourses.delete(courseId);
+      }
+    }
+    details.onload({status, finalUrl: url.href, responseText: JSON.stringify(status === 200 ? fixture(url.pathname) : {})});
   };
   const context = {
     URL, console,
@@ -151,9 +173,17 @@ function runtime({account = '101', store = new Map()} = {}) {
     GM_removeValueChangeListener(listenerId) {hub.listeners.delete(listenerId);},
     GM_xmlhttpRequest(details) {
       requests.push({method: details.method, url: details.url});
-      if (holdNetwork) {pendingRequests.push(details); return;}
+      inFlightRequests.add(details);
+      maxInFlightRequests = Math.max(maxInFlightRequests, inFlightRequests.size);
       const url = new URL(details.url);
-      details.onload({status: 200, finalUrl: url.href, responseText: JSON.stringify(fixture(url.pathname))});
+      const courseId = requestCourse(url);
+      if (/^\/v2\/api\/web\/classrooms\//.test(url.pathname)) {
+        activeCourses.add(courseId);
+        courseResponses.set(courseId, 0);
+        maxActiveCourses = Math.max(maxActiveCourses, activeCourses.size);
+      }
+      if (holdNetwork || heldCourseIds.has(courseId) || heldPathnames.has(url.pathname)) {pendingRequests.push(details); return;}
+      respond(details, responseStatuses.get(url.pathname) || 200);
     },
     __renders: 0,
   };
@@ -173,16 +203,40 @@ function runtime({account = '101', store = new Map()} = {}) {
     tick(ms) {clock += ms; for (const callback of timers) callback();},
     changeTask({nextCompletion = completion, nextDue = due}) {completion = nextCompletion; due = nextDue;},
     changeAccount(value) {currentAccount = value;},
+    changeCourseInfo(value) {courseInfo = {...courseInfo, ...value};},
+    setStatus(pathname, status) {responseStatuses.set(pathname, status);},
+    holdPath(pathname) {heldPathnames.add(pathname);},
+    releasePath(pathname, status = 200) {
+      heldPathnames.delete(pathname);
+      for (const details of pendingRequests.filter(details => new URL(details.url).pathname === pathname)) {
+        pendingRequests.splice(pendingRequests.indexOf(details), 1);
+        respond(details, status);
+      }
+    },
     holdRequests() {holdNetwork = true;},
     releaseRequests(status = 200) {
       holdNetwork = false;
-      for (const details of pendingRequests.splice(0)) {
-        const url = new URL(details.url);
-        details.onload({status, finalUrl: url.href, responseText: JSON.stringify(status === 200 ? fixture(url.pathname) : {})});
+      for (const details of pendingRequests.splice(0)) respond(details, status);
+    },
+    releaseCourse(courseId, status = 200) {
+      heldCourseIds.delete(String(courseId));
+      for (const details of pendingRequests.filter(details => requestCourse(new URL(details.url)) === String(courseId))) {
+        pendingRequests.splice(pendingRequests.indexOf(details), 1);
+        respond(details, status);
       }
     },
+    releaseOneRequest(status = 200) {
+      const details = pendingRequests.shift();
+      assert.ok(details, 'A held request is available');
+      respond(details, status);
+    },
+    activeCourses: () => [...activeCourses],
+    maxActiveCourses: () => maxActiveCourses,
+    inFlightRequests: () => inFlightRequests.size,
+    maxInFlightRequests: () => maxInFlightRequests,
     listeners() {return [...hub.listeners.values()].filter(listener => listener.owner === owner);},
     async flushStorageEvents() {for (let i = 0; i < 4; i++) await Promise.resolve();},
+    async flushRequests() {for (let i = 0; i < 30; i++) await Promise.resolve();},
     async settled() {
       for (let attempt = 0; attempt < 100; attempt++) {
         await Promise.resolve();
@@ -409,4 +463,289 @@ test('homepage opens automatically and explicit menu display overrides native vi
   assert.deepEqual(plain(app.context.__visibility.at(-1)), [true, true]);
   app.context.__menus['显示学习仪表盘']();
   assert.deepEqual(plain(app.context.__visibility.at(-1)), [true, false]);
+});
+
+const startedCourses = app => app.requests.flatMap(request => {
+  const match = new URL(request.url).pathname.match(/^\/v2\/api\/web\/classrooms\/(\d+)$/);
+  return match ? [match[1]] : [];
+});
+
+test('a completed course frees its slot without waiting for the other courses', async () => {
+  const app = runtime({courseIds: [100, 101, 102, 103], heldCourses: [100, 101, 102, 103]});
+  await app.flushRequests();
+  assert.deepEqual(startedCourses(app), ['100', '101', '102']);
+  assert.deepEqual(app.activeCourses(), ['100', '101', '102']);
+
+  app.releaseCourse(101);
+  await app.flushRequests();
+  assert.deepEqual(startedCourses(app), ['100', '101', '102', '103']);
+  assert.deepEqual(app.activeCourses(), ['100', '102', '103']);
+  assert.equal(app.model().loading, true);
+  assert.equal(app.model().courses.find(course => course.id === '101').progress.percent, 40);
+  assert.equal(app.maxActiveCourses(), 3);
+
+  app.releaseCourse(102);
+  app.releaseCourse(103);
+  await app.flushRequests();
+  assert.deepEqual(app.activeCourses(), ['100']);
+  app.releaseCourse(100);
+  await app.settled();
+  assert.equal(app.model().tasks.length, 20);
+  assert.equal(app.requests.length, 22);
+  assert.equal(new Set(app.requests.map(request => request.url)).size, app.requests.length, 'Each read is issued once per refresh');
+  assert.equal(app.maxActiveCourses(), 3);
+});
+
+test('a failed course frees its slot and does not prevent the remaining courses from loading', async () => {
+  const app = runtime({courseIds: [100, 101, 102, 103], heldCourses: [100, 101, 102, 103]});
+  await app.flushRequests();
+  app.releaseCourse(101, 503);
+  await app.flushRequests();
+  assert.deepEqual(startedCourses(app), ['100', '101', '102', '103']);
+  assert.deepEqual(app.activeCourses(), ['100', '102', '103']);
+  app.releaseCourse(102);
+  app.releaseCourse(103);
+  app.releaseCourse(100);
+  await app.settled();
+  assert.equal(app.model().fatal, '');
+  assert.ok(app.model().courses.find(course => course.id === '101').warnings.some(warning => warning.includes('HTTP 503')));
+  assert.equal(app.model().tasks.length, 15);
+  assert.equal(app.requests.length, 18);
+  assert.equal(new Set(app.requests.map(request => request.url)).size, app.requests.length);
+  assert.equal(app.maxActiveCourses(), 3);
+});
+
+test('leaving the homepage stops idle workers from starting queued courses', async () => {
+  const app = runtime({courseIds: [100, 101, 102, 103], heldCourses: [100, 101, 102, 103]});
+  await app.flushRequests();
+  app.context.location.pathname = '/v2/web/cloud';
+  app.releaseCourse(101);
+  await app.flushRequests();
+  assert.deepEqual(startedCourses(app), ['100', '101', '102']);
+  assert.deepEqual(app.activeCourses(), ['100', '102']);
+  app.releaseCourse(100);
+  app.releaseCourse(102);
+  await app.settled();
+  assert.deepEqual(startedCourses(app), ['100', '101', '102']);
+  assert.equal(app.requests.length, 17);
+  assert.equal(app.maxActiveCourses(), 3);
+});
+
+for (const status of [200, 503]) {
+  test(`three courses keep at most twelve reads in flight and finish a course before replacing it after HTTP ${status}`, async () => {
+    const app = runtime({courseIds: [100, 101, 102, 103], heldCourses: [100, 101, 102, 103]});
+    await app.flushRequests();
+    app.holdRequests();
+    for (const courseId of [100, 101, 102]) app.releaseCourse(courseId);
+    await app.flushRequests();
+    assert.equal(app.requests.length, 17, 'Two account reads, three course details and twelve dispatched subreads');
+    assert.equal(app.inFlightRequests(), 12);
+    assert.equal(app.maxInFlightRequests(), 12);
+
+    app.releaseOneRequest(status);
+    await app.flushRequests();
+    assert.equal(app.requests.length, 17, 'One finished subread does not start a fourth course');
+    assert.equal(app.inFlightRequests(), 11);
+    assert.deepEqual(startedCourses(app), ['100', '101', '102']);
+    app.releaseCourse(100);
+    await app.flushRequests();
+    assert.deepEqual(startedCourses(app), ['100', '101', '102', '103']);
+    assert.equal(app.requests.length, 18, 'All four subreads finish before the next course starts');
+    assert.equal(app.inFlightRequests(), 9, 'Eight remaining subreads and the fourth course detail are in flight');
+
+    app.releaseRequests();
+    await app.flushRequests();
+    app.releaseCourse(103);
+    await app.settled();
+    assert.equal(app.model().fatal, '');
+    if (status === 503) assert.ok(app.model().courses.some(course => course.warnings.some(warning => warning.includes('HTTP 503'))));
+    assert.equal(app.requests.length, 22);
+    assert.equal(new Set(app.requests.map(request => request.url)).size, 22, 'No read is retried or duplicated');
+    assert.equal(app.inFlightRequests(), 0);
+    assert.equal(app.maxInFlightRequests(), 12);
+    assert.equal(app.maxActiveCourses(), 3);
+  });
+}
+
+test('refresh exposes its five-second availability time without issuing reads during cooldown', async () => {
+  const app = runtime();
+  await app.settled();
+  assert.equal(app.model().refreshAvailableAt, now + 5000);
+  const count = app.requests.length;
+  await app.actions.refresh();
+  app.tick(4999);
+  await app.actions.refresh();
+  assert.equal(app.requests.length, count);
+  app.tick(1);
+  await app.actions.refresh();
+  await app.settled();
+  assert.equal(app.requests.length, count * 2 - 1, 'The second refresh reuses only course base information');
+  assert.equal(app.model().refreshAvailableAt, now + 10000);
+});
+
+const requestCount = (app, pathname) => app.requests.filter(request => new URL(request.url).pathname === pathname).length;
+const detailPath = '/v2/api/web/classrooms/100';
+const progressPath = '/c27/online_courseware/course/classroom/100/200/study_stat/';
+
+test('same-account refresh reuses only course base information and fetches all learning data again', async () => {
+  const app = runtime();
+  await app.settled();
+  assert.equal(app.requests.length, 7);
+  const firstCount = app.requests.length;
+  app.changeTask({nextCompletion: true, nextDue: now + 100000});
+  app.tick(6000);
+  await app.actions.refresh();
+  await app.settled();
+  assert.equal(app.requests.length - firstCount, 6);
+  assert.equal(requestCount(app, detailPath), 1);
+  for (const pathname of ['/v2/api/web/userinfo', '/v2/api/web/courses/list',
+    '/mooc-api/v1/lms/learn/course/chapter', '/mooc-api/v1/lms/learn/course/schedule',
+    '/c27/online_courseware/course/classroom/100/200/todo_list/', progressPath]) {
+    assert.equal(requestCount(app, pathname), 2, `${pathname} stays fresh`);
+  }
+  assert.equal(app.model().tasks.find(item => item.key === '100:1').completed, true);
+  assert.equal(app.model().tasks.find(item => item.key === '100:1').due, now + 100000);
+  assert.equal(app.writes.length, 0, 'Course base information is never persisted to userscript storage');
+});
+
+test('course base information expires at 120 seconds and cache hits do not extend its lifetime', async () => {
+  const app = runtime();
+  await app.settled();
+  app.tick(6000);
+  await app.actions.refresh();
+  assert.equal(requestCount(app, detailPath), 1);
+  app.changeCourseInfo({free_sku_id: 201, course_sign: 'renewed'});
+  app.tick(114000);
+  await app.actions.refresh();
+  await app.settled();
+  assert.equal(requestCount(app, detailPath), 2);
+  assert.equal(requestCount(app, '/c27/online_courseware/course/classroom/100/201/study_stat/'), 1);
+  assert.equal(new URL(app.requests.findLast(request => new URL(request.url).pathname.endsWith('/schedule')).url).searchParams.get('sign'), 'renewed');
+});
+
+test('a changed account cannot reuse course base information from the previous account', async () => {
+  const app = runtime();
+  await app.settled();
+  app.changeAccount('102');
+  app.changeCourseInfo({free_sku_id: 201, course_sign: 'other-account'});
+  app.tick(6000);
+  await app.actions.refresh();
+  await app.settled();
+  assert.equal(requestCount(app, detailPath), 2);
+  assert.equal(requestCount(app, '/v2/api/web/userinfo'), 2);
+  assert.equal(requestCount(app, '/c27/online_courseware/course/classroom/100/201/study_stat/'), 1);
+  assert.equal(new URL(app.requests.findLast(request => new URL(request.url).pathname.endsWith('/schedule')).url).searchParams.get('sign'), 'other-account');
+  assert.equal(app.writes.length, 0);
+});
+
+test('failed identity clears prior cache and unverified course information is not cached', async () => {
+  const app = runtime();
+  await app.settled();
+  app.setStatus('/v2/api/web/userinfo', 403);
+  app.changeCourseInfo({free_sku_id: 201, course_sign: 'unverified'});
+  app.tick(6000);
+  await app.actions.refresh();
+  await app.settled();
+  assert.equal(requestCount(app, detailPath), 2);
+  assert.ok(app.model().issues.some(issue => issue.includes('未能核对账号')));
+
+  app.setStatus('/v2/api/web/userinfo', 200);
+  app.changeCourseInfo({free_sku_id: 202, course_sign: 'verified-again'});
+  app.tick(6000);
+  await app.actions.refresh();
+  await app.settled();
+  assert.equal(requestCount(app, detailPath), 3);
+  assert.equal(requestCount(app, '/c27/online_courseware/course/classroom/100/202/study_stat/'), 1);
+  assert.equal(new URL(app.requests.findLast(request => new URL(request.url).pathname.endsWith('/schedule')).url).searchParams.get('sign'), 'verified-again');
+  assert.equal(app.writes.length, 0);
+});
+
+for (const pathname of ['/mooc-api/v1/lms/learn/course/chapter', '/mooc-api/v1/lms/learn/course/schedule',
+  '/c27/online_courseware/course/classroom/100/200/todo_list/', progressPath]) {
+  test(`a failed ${pathname} evicts its course base information without retrying`, async () => {
+    const app = runtime();
+    await app.settled();
+    app.setStatus(pathname, 503);
+    app.tick(6000);
+    const beforeFailure = app.requests.length;
+    await app.actions.refresh();
+    await app.settled();
+    assert.equal(app.requests.length - beforeFailure, 6);
+    assert.equal(requestCount(app, detailPath), 1);
+    assert.ok(app.model().courses[0].warnings.some(warning => warning.includes('HTTP 503')));
+
+    app.setStatus(pathname, 200);
+    app.tick(6000);
+    const beforeRecovery = app.requests.length;
+    await app.actions.refresh();
+    await app.settled();
+    assert.equal(app.requests.length - beforeRecovery, 7);
+    assert.equal(requestCount(app, detailPath), 2);
+    assert.equal(requestCount(app, pathname), 3);
+    assert.equal(app.model().courses[0].warnings.length, 0);
+  });
+}
+
+test('tasks render before a slow progress response while account settings remain protected', async () => {
+  const app = runtime({heldPaths: [progressPath]});
+  await app.flushRequests();
+  assert.equal(app.model().loading, true);
+  assert.equal(app.model().tasks.length, 5);
+  assert.equal(app.model().courses[0].progress, null);
+  assert.equal(app.model().updatedAt, null);
+  assert.equal(requestCount(app, progressPath), 1);
+  assert.equal(app.inFlightRequests(), 1);
+  await app.actions.ignore('100:3');
+  await app.actions.restore('100:1');
+  app.actions.setAutoIgnore('autoIgnoreCompleted', false);
+  assert.equal(app.writes.length, 0);
+  assert.equal(app.model().autoIgnoreCompleted, true);
+  app.releasePath(progressPath);
+  await app.settled();
+  assert.equal(app.model().loading, false);
+  assert.equal(app.model().courses[0].progress.percent, 40);
+  assert.equal(app.model().tasks.length, 5, 'The final progress update does not duplicate tasks');
+  assert.equal(app.inFlightRequests(), 0);
+});
+
+test('official todos appear before slow chapter and schedule reads and full tasks replace the preview without duplicates', async () => {
+  const chapterPath = '/mooc-api/v1/lms/learn/course/chapter';
+  const schedulePath = '/mooc-api/v1/lms/learn/course/schedule';
+  const todoPath = '/c27/online_courseware/course/classroom/100/200/todo_list/';
+  const app = runtime({heldPaths: [chapterPath, schedulePath], todoItems: [{
+    leaf_id: 2, name: 'Official pending task', type: 5, publish_time_ts: now - 2000,
+    score_deadline_ts: now + 60000, is_expired: false,
+    link_url: 'https://www.yuketang.cn/v2/web/studentLog/100?leaf_id=2',
+  }]});
+  app.changeTask({nextCompletion: true, nextDue: now + 60000});
+  await app.flushRequests();
+  assert.equal(app.model().loading, true);
+  assert.equal(app.model().tasks.length, 1);
+  assert.equal(app.model().tasks[0].key, '100:2');
+  assert.equal(app.model().tasks[0].title, 'Official pending task');
+  assert.equal(app.model().tasks[0].completed, false);
+  assert.deepEqual(app.model().todoKeys, ['100:2']);
+  assert.equal(app.model().autoIgnored.includes('100:2'), false);
+  await app.actions.ignore('100:2');
+  app.actions.setAutoIgnore('autoIgnoreCompleted', false);
+  assert.equal(app.writes.length, 0, 'Preview visibility does not enable settings writes before refresh completes');
+  assert.equal(app.model().autoIgnoreCompleted, true);
+
+  app.releasePath(chapterPath);
+  await app.flushRequests();
+  assert.equal(app.model().tasks.length, 1, 'Full tasks wait for completion status');
+  assert.equal(app.model().loading, true);
+  app.releasePath(schedulePath);
+  await app.settled();
+  const tasks = app.model().tasks;
+  assert.equal(tasks.length, 5);
+  assert.equal(new Set(tasks.map(item => item.key)).size, 5);
+  assert.equal(tasks.filter(item => item.key === '100:2').length, 1);
+  assert.equal(tasks.find(item => item.key === '100:2').title, 'Completed task');
+  assert.equal(tasks.find(item => item.key === '100:2').completed, false, 'Fresh official todo overrides older completion status');
+  assert.equal(tasks.find(item => item.key === '100:1').completed, true);
+  assert.deepEqual(app.model().todoKeys, ['100:2']);
+  assert.equal(app.model().loading, false);
+  assert.equal(requestCount(app, todoPath), 1);
+  assert.equal(app.requests.length, 7, 'Preview and full tasks share the same reads');
 });
