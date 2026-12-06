@@ -78,9 +78,12 @@ function runtime({account = '101', store = new Map(), courseIds = [100], heldCou
   let completion = false;
   let due = now - 1000;
   let currentAccount = account, holdNetwork = false;
+  let currentCourseIds = [...courseIds];
+  let currentProgress = {study_progress: 40, unit_progress: {completed: 2, total: 5}};
   const pendingRequests = [];
   const heldCourseIds = new Set(heldCourses.map(String));
   const heldPathnames = new Set(heldPaths), responseStatuses = new Map();
+  const responseOverrides = new Map();
   let courseInfo = {free_sku_id: 200, course_sign: 'example', uv_id: 300};
   const activeCourses = new Set(), courseResponses = new Map();
   let maxActiveCourses = 0;
@@ -100,8 +103,9 @@ function runtime({account = '101', store = new Map(), courseIds = [100], heldCou
   const preferenceKey = `ykt-study-dashboard:preferences:v1:${account}`;
   const statePrefix = `ykt-study-dashboard:state:v2:${account}:`;
   const fixture = pathname => {
+    if (responseOverrides.has(pathname)) return responseOverrides.get(pathname);
     if (pathname === '/v2/api/web/userinfo') return {errcode: 0, data: [{user_id: currentAccount, name: 'Example student'}]};
-    if (pathname === '/v2/api/web/courses/list') return {errcode: 0, data: {list: courseIds.map(classroom_id => ({classroom_id, course: {name: 'Example course', university_name: 'Example university'}}))}};
+    if (pathname === '/v2/api/web/courses/list') return {errcode: 0, data: {list: currentCourseIds.map(classroom_id => ({classroom_id, course: {name: 'Example course', university_name: 'Example university'}}))}};
     if (/^\/v2\/api\/web\/classrooms\/\d+$/.test(pathname)) return {errcode: 0, data: courseInfo};
     if (pathname.endsWith('/chapter')) return {success: true, data: {course_chapter: [{section_leaf_list: [
       {id: 1, name: 'Expired task', leaf_type: 6, score_deadline: due},
@@ -112,7 +116,7 @@ function runtime({account = '101', store = new Map(), courseIds = [100], heldCou
     ]}]} };
     if (pathname.endsWith('/schedule')) return {success: true, data: {leaf_schedules: {1: completion ? 1 : 0, 2: 1, 4: 0, 5: 0}}};
     if (pathname.endsWith('/todo_list/')) return {success: true, data: {result: todoItems, count: {total: todoItems.length}}};
-    if (pathname.endsWith('/study_stat/')) return {success: true, data: {study_progress: 40, unit_progress: {completed: 2, total: 5}}};
+    if (pathname.endsWith('/study_stat/')) return {success: true, data: currentProgress};
     throw new Error(`Unexpected path ${pathname}`);
   };
   const respond = (details, status = 200) => {
@@ -203,8 +207,11 @@ function runtime({account = '101', store = new Map(), courseIds = [100], heldCou
     tick(ms) {clock += ms; for (const callback of timers) callback();},
     changeTask({nextCompletion = completion, nextDue = due}) {completion = nextCompletion; due = nextDue;},
     changeAccount(value) {currentAccount = value;},
+    changeCourses(value) {currentCourseIds = [...value];},
+    changeProgress(value) {currentProgress = plain(value);},
     changeCourseInfo(value) {courseInfo = {...courseInfo, ...value};},
     setStatus(pathname, status) {responseStatuses.set(pathname, status);},
+    setResponse(pathname, value) {responseOverrides.set(pathname, value);},
     holdPath(pathname) {heldPathnames.add(pathname);},
     releasePath(pathname, status = 200) {
       heldPathnames.delete(pathname);
@@ -748,4 +755,342 @@ test('official todos appear before slow chapter and schedule reads and full task
   assert.equal(app.model().loading, false);
   assert.equal(requestCount(app, todoPath), 1);
   assert.equal(app.requests.length, 7, 'Preview and full tasks share the same reads');
+});
+
+const taskPaths = ['/mooc-api/v1/lms/learn/course/chapter', '/mooc-api/v1/lms/learn/course/schedule', '/c27/online_courseware/course/classroom/100/200/todo_list/'];
+const pathsSince = (app, index) => app.requests.slice(index).map(request => new URL(request.url).pathname);
+const belongsToCourse = (request, courseId) => {
+  const url = new URL(request.url), value = String(courseId);
+  return url.pathname === `/v2/api/web/classrooms/${value}` || url.pathname.startsWith(`/c27/online_courseware/course/classroom/${value}/`) || url.searchParams.get('cid') === value;
+};
+
+test('task-only refresh reads fresh tasks without re-reading or replacing official progress', async () => {
+  const app = runtime();
+  await app.settled();
+  const before = app.model(), requestStart = app.requests.length;
+  app.changeTask({nextDue: now + 900000, nextCompletion: true});
+  app.changeProgress({study_progress: 80, unit_progress: {completed: 4, total: 5}});
+  app.tick(6000);
+  await app.actions.refresh('tasks');
+  await app.settled();
+  const paths = pathsSince(app, requestStart);
+  assert.equal(paths.length, 5, 'Identity, course list and three dynamic task reads');
+  for (const pathname of ['/v2/api/web/userinfo', '/v2/api/web/courses/list', ...taskPaths]) assert.equal(paths.filter(value => value === pathname).length, 1);
+  assert.ok(!paths.includes(progressPath));
+  assert.equal(app.model().tasks.find(item => item.key === '100:1').due, now + 900000);
+  assert.equal(app.model().tasks.find(item => item.key === '100:1').completed, true);
+  assert.deepEqual(app.model().courses[0].progress, before.courses[0].progress);
+  assert.equal(app.model().progressUpdatedAt, before.progressUpdatedAt);
+  assert.ok(app.model().tasksUpdatedAt > before.tasksUpdatedAt);
+  assert.equal(app.writes.length, 0);
+});
+
+test('progress-only refresh retains task data and updates only fresh official progress', async () => {
+  const app = runtime();
+  await app.settled();
+  const before = app.model(), requestStart = app.requests.length;
+  app.changeTask({nextDue: now + 900000, nextCompletion: true});
+  app.changeProgress({study_progress: 80, unit_progress: {completed: 4, total: 5}});
+  app.holdPath(progressPath);
+  app.tick(6000);
+  const refresh = app.actions.refresh('progress');
+  await app.flushRequests();
+  assert.equal(app.model().loading, true);
+  assert.deepEqual(app.model().tasks, before.tasks, 'Confirmed same-account tasks remain usable while unrelated progress is loading');
+  assert.equal(app.model().courses[0].progress.percent, 40);
+  app.releasePath(progressPath);
+  await refresh;
+  await app.settled();
+  const paths = pathsSince(app, requestStart);
+  assert.deepEqual(paths.sort(), ['/v2/api/web/userinfo', '/v2/api/web/courses/list', progressPath].sort());
+  assert.deepEqual(app.model().tasks, before.tasks);
+  assert.equal(app.model().tasksUpdatedAt, before.tasksUpdatedAt);
+  assert.equal(app.model().courses[0].progress.percent, 80);
+  assert.ok(app.model().progressUpdatedAt > before.progressUpdatedAt);
+  assert.equal(app.writes.length, 0);
+});
+
+test('a scoped refresh after an account switch loads the whole new account without reusing old records', async () => {
+  const app = runtime();
+  await app.settled();
+  const requestStart = app.requests.length;
+  app.changeAccount('102');
+  app.changeTask({nextDue: now + 900000, nextCompletion: true});
+  app.changeProgress({study_progress: 80, unit_progress: {completed: 4, total: 5}});
+  app.tick(6000);
+  await app.actions.refresh('progress');
+  await app.settled();
+  const paths = pathsSince(app, requestStart);
+  assert.equal(paths.length, 7, 'A different account cannot rely on a previous task snapshot or metadata cache');
+  for (const pathname of taskPaths) assert.ok(paths.includes(pathname));
+  assert.ok(paths.includes(progressPath));
+  assert.equal(app.model().tasks.find(item => item.key === '100:1').due, now + 900000);
+  assert.equal(app.model().courses[0].progress.percent, 80);
+  assert.equal(app.model().tasks.some(item => item.stale), false);
+  assert.equal(app.writes.length, 0);
+});
+
+test('a failed same-account task source preserves its old records and reading time with explicit stale markers', async () => {
+  const app = runtime();
+  await app.settled();
+  const before = app.model();
+  app.changeTask({nextDue: now + 900000, nextCompletion: true});
+  app.setStatus(taskPaths[0], 503);
+  app.tick(6000);
+  await app.actions.refresh('tasks');
+  await app.settled();
+  const after = app.model();
+  assert.equal(after.tasks.length, before.tasks.length);
+  assert.equal(after.tasks.find(item => item.key === '100:1').due, before.tasks.find(item => item.key === '100:1').due);
+  assert.ok(after.tasks.some(item => item.stale), 'Previously fetched values are not presented as newly fetched data');
+  assert.equal(after.tasksUpdatedAt, before.tasksUpdatedAt);
+  assert.deepEqual(after.courses[0].progress, before.courses[0].progress);
+  assert.ok(after.courses[0].warnings.some(warning => warning.includes('HTTP 503')));
+  assert.equal(app.writes.length, 0);
+});
+
+test('a failed progress source keeps its previous value while successful task data is replaced', async () => {
+  const app = runtime();
+  await app.settled();
+  const before = app.model();
+  app.changeTask({nextDue: now + 900000, nextCompletion: true});
+  app.changeProgress({study_progress: 80, unit_progress: {completed: 4, total: 5}});
+  app.setStatus(progressPath, 503);
+  app.tick(6000);
+  await app.actions.refresh();
+  await app.settled();
+  const after = app.model();
+  assert.equal(after.courses[0].progress.percent, 40);
+  assert.equal(after.courses[0].progressStale, true);
+  assert.equal(after.progressUpdatedAt, before.progressUpdatedAt);
+  assert.equal(after.tasks.find(item => item.key === '100:1').due, now + 900000);
+  assert.equal(after.tasks.some(item => item.stale), false);
+  assert.ok(after.tasksUpdatedAt > before.tasksUpdatedAt);
+  assert.ok(after.courses[0].warnings.some(warning => warning.includes('HTTP 503')));
+});
+
+test('a failed course list can retain an explicitly stale snapshot only after same-account identity is confirmed', async () => {
+  const app = runtime();
+  await app.settled();
+  const before = app.model();
+  app.setStatus('/v2/api/web/courses/list', 503);
+  app.tick(6000);
+  await app.actions.refresh();
+  const after = app.model();
+  assert.equal(after.loading, false);
+  assert.equal(after.tasks.length, before.tasks.length);
+  assert.equal(after.courses[0].progress.percent, 40);
+  assert.ok(after.tasks.some(item => item.stale));
+  assert.equal(after.courses[0].progressStale, true);
+  assert.equal(after.updatedAt, before.updatedAt);
+  assert.ok([after.fatal, ...after.issues, ...after.courses.flatMap(course => course.warnings)].some(message => message.includes('HTTP 503')));
+
+  app.changeAccount('102');
+  app.tick(6000);
+  await app.actions.refresh();
+  assert.deepEqual(app.model().tasks, []);
+  assert.deepEqual(app.model().courses, []);
+  assert.equal(app.model().profile.name === before.profile.name && app.model().tasks.length > 0, false);
+  assert.equal(app.writes.length, 0);
+});
+
+test('failed identity cannot reuse the previous account snapshot when data also fails', async () => {
+  const app = runtime();
+  await app.settled();
+  app.setStatus('/v2/api/web/userinfo', 403);
+  app.setStatus('/v2/api/web/courses/list', 503);
+  app.tick(6000);
+  await app.actions.refresh();
+  assert.equal(app.model().loading, false);
+  assert.deepEqual(app.model().tasks, []);
+  assert.deepEqual(app.model().courses, []);
+  assert.equal(app.model().updatedAt, null);
+  assert.equal(app.writes.length, 0);
+});
+
+test('ignored courses remain restorable from the real list and are skipped until restoration fetches fresh data', async () => {
+  const app = runtime({courseIds: [100, 101]});
+  await app.settled();
+  await app.actions.setCourseIgnored('100', true);
+  assert.equal(app.store.get(`${app.statePrefix}course:100`), true);
+  assert.ok(app.model().ignoredCourses.includes('100'));
+  assert.ok(app.model().availableCourses.some(course => course.id === '100'));
+  app.tick(6000);
+  const requestStart = app.requests.length;
+  await app.actions.refresh();
+  await app.settled();
+  const ignoredRequests = app.requests.slice(requestStart);
+  assert.equal(ignoredRequests.filter(request => belongsToCourse(request, '100')).length, 0);
+  assert.ok(ignoredRequests.some(request => belongsToCourse(request, '101')));
+
+  app.changeTask({nextDue: now + 900000});
+  const beforeRestore = app.requests.length;
+  await app.actions.setCourseIgnored('100', false);
+  await app.settled();
+  assert.equal(app.store.get(`${app.statePrefix}course:100`), false);
+  assert.ok(!app.model().ignoredCourses.includes('100'));
+  assert.ok(app.requests.slice(beforeRestore).some(request => belongsToCourse(request, '100')));
+  assert.equal(app.model().tasks.find(item => item.key === '100:1').due, now + 900000);
+  assert.ok(app.writes.every(write => write.key.startsWith(app.statePrefix)));
+});
+
+test('batch task actions preserve legacy settings and synchronize independent per-task display records', async () => {
+  const store = new Map([['ykt-study-dashboard:ignored:v1:101', ['100:4']]]);
+  const first = runtime({store}), second = runtime({store});
+  await Promise.all([first.settled(), second.settled()]);
+  await first.actions.ignoreMany(['100:3', '100:4', '100:3']);
+  await first.flushStorageEvents();
+  assert.deepEqual(first.model().ignored.sort(), ['100:3', '100:4']);
+  assert.deepEqual(second.model().ignored.sort(), ['100:3', '100:4']);
+  assert.deepEqual(store.get(first.accountKey), ['100:4']);
+  await first.actions.restoreMany(['100:1', '100:4']);
+  await first.flushStorageEvents();
+  assert.deepEqual(first.model().ignored, ['100:3']);
+  assert.deepEqual(second.model().ignored, ['100:3']);
+  assert.ok(!first.model().autoIgnored.includes('100:1'));
+  assert.deepEqual(store.get(`${first.statePrefix}task:100:4`), {manual: false, restored: null});
+  assert.equal(typeof store.get(`${first.statePrefix}task:100:1`).restored, 'string');
+  assert.ok(first.writes.every(write => write.key.startsWith(first.statePrefix)));
+  assert.ok(first.requests.every(request => request.method === 'GET'));
+});
+
+test('theme and ignored-course settings synchronize only to tabs for the same account', async () => {
+  const store = new Map();
+  const first = runtime({store}), second = runtime({store}), other = runtime({store, account: '102'});
+  await Promise.all([first.settled(), second.settled(), other.settled()]);
+  await first.actions.setTheme('dark');
+  await first.actions.setCourseIgnored('100', true);
+  await first.flushStorageEvents();
+  assert.equal(store.get(`${first.statePrefix}theme`), 'dark');
+  assert.equal(second.model().theme, 'dark');
+  assert.deepEqual(second.model().ignoredCourses, ['100']);
+  assert.equal(other.model().theme, 'system');
+  assert.deepEqual(other.model().ignoredCourses, []);
+  const before = first.writes.length;
+  await Promise.resolve(first.actions.setTheme('unsupported')).catch(() => {});
+  assert.equal(first.writes.length, before);
+});
+
+test('configuration export and import replace only the verified account local display settings', async () => {
+  const store = new Map([['ykt-study-dashboard:ignored:v1:101', ['100:4']]]);
+  const app = runtime({store});
+  await app.settled();
+  await app.actions.setTheme('dark');
+  await app.actions.restore('100:1');
+  const exported = await app.actions.exportSettings();
+  assert.match(exported.fileName, /\.json$/);
+  assert.deepEqual(Object.keys(exported.data).sort(), ['account', 'format', 'settings', 'version']);
+  assert.equal(exported.data.account, '101');
+  assert.equal(exported.data.format, 'yuketang-study-dashboard');
+  assert.equal(exported.data.version, 1);
+  assert.deepEqual(plain(exported.data.settings.ignoredTasks), ['100:4']);
+  assert.equal(exported.data.settings.theme, 'dark');
+  assert.ok(exported.data.settings.restored['100:1']);
+  assert.doesNotMatch(JSON.stringify(exported.data), /course_sign|leaf_schedules|study_progress|responseText|Cookie|password|token/);
+
+  const incoming = plain(exported.data);
+  incoming.settings = {...incoming.settings, autoIgnoreExpired: false, autoIgnoreCompleted: false, theme: 'light', ignoredTasks: ['100:3'], restored: {}, ignoredCourses: []};
+  const text = JSON.stringify(incoming), summary = await app.actions.inspectImport(text);
+  assert.equal(summary.manualCount, 1);
+  assert.equal(summary.restoredCount, 0);
+  assert.equal(summary.courseCount, 0);
+  assert.equal(summary.theme, 'light');
+  await app.actions.importSettings(text);
+  assert.equal(app.model().theme, 'light');
+  assert.equal(app.model().autoIgnoreExpired, false);
+  assert.equal(app.model().autoIgnoreCompleted, false);
+  assert.deepEqual(app.model().ignored, ['100:3']);
+  assert.deepEqual(store.get(app.accountKey), ['100:4'], 'Import does not rewrite the legacy baseline');
+  assert.deepEqual(store.get(`${app.statePrefix}task:100:4`), {manual: false, restored: null});
+  const reloaded = runtime({store});
+  await reloaded.settled();
+  assert.equal(reloaded.model().theme, 'light');
+  assert.deepEqual(reloaded.model().ignored, ['100:3']);
+  assert.deepEqual(reloaded.model().autoIgnored, []);
+
+  const writesBeforeRejected = app.writes.length;
+  for (const invalid of [JSON.stringify({...incoming, account: '102'}), '{', JSON.stringify({...incoming, settings: {...incoming.settings, theme: 'external'}})]) {
+    await assert.rejects(Promise.resolve().then(() => app.actions.importSettings(invalid)));
+  }
+  assert.equal(app.writes.length, writesBeforeRejected);
+  assert.ok(app.writes.every(write => write.key.startsWith(app.statePrefix)));
+});
+
+test('pending identity refresh blocks new bulk, appearance, course and import writes', async () => {
+  const app = runtime();
+  await app.settled();
+  const exported = await app.actions.exportSettings();
+  app.holdRequests();
+  app.tick(6000);
+  const refresh = app.actions.refresh();
+  const before = app.writes.length;
+  for (const action of [
+    () => app.actions.ignoreMany(['100:3', '100:4']),
+    () => app.actions.restoreMany(['100:1']),
+    () => app.actions.setTheme('dark'),
+    () => app.actions.setCourseIgnored('100', true),
+    () => app.actions.importSettings(JSON.stringify(exported.data)),
+  ]) await Promise.resolve().then(action).catch(() => {});
+  assert.equal(app.writes.length, before);
+  await assert.rejects(Promise.resolve().then(() => app.actions.exportSettings()));
+  app.releaseRequests();
+  await refresh;
+  await app.settled();
+  assert.equal(app.model().ignored.includes('100:3'), false);
+});
+
+for (const data of [{result: [], count: {total: 1}}, {result: [{leaf_id: 'invalid'}], count: {total: 1}}]) {
+  test(`an unreliable todo result keeps the previous official membership: ${JSON.stringify(data)}`, async () => {
+    const app = runtime({todoItems: [{leaf_id: 4, name: 'Official task', type: 6, score_deadline_ts: now + 900000}]});
+    await app.settled();
+    const before = app.model();
+    app.setResponse('/c27/online_courseware/course/classroom/100/200/todo_list/', {success: true, data});
+    app.tick(6000);
+    await app.actions.refresh('tasks');
+    assert.deepEqual(app.model().todoKeys, before.todoKeys);
+    assert.equal(app.model().courses[0].tasksStatus, 'stale');
+    assert.equal(app.model().tasksUpdatedAt, before.tasksUpdatedAt);
+    assert.ok(app.model().tasks.some(task => task.stale));
+    assert.ok(app.model().courses[0].warnings.length > 0);
+  });
+}
+
+test('a task refresh preserves a previous progress failure and its stale marker', async () => {
+  const app = runtime();
+  await app.settled();
+  app.setStatus(progressPath, 503);
+  app.tick(6000);
+  await app.actions.refresh('progress');
+  const failed = app.model().courses[0];
+  assert.equal(failed.progressStale, true);
+  app.tick(6000);
+  await app.actions.refresh('tasks');
+  const after = app.model().courses[0];
+  assert.equal(after.progressStale, true);
+  assert.equal(after.progressStatus, 'stale');
+  assert.equal(after.progressUpdatedAt, failed.progressUpdatedAt);
+  assert.ok(after.warnings.some(warning => warning.includes('HTTP 503')));
+});
+
+test('a course ignored by another tab is not fetched when a worker slot becomes free', async () => {
+  const store = new Map();
+  const first = runtime({store, courseIds: [100, 101, 102, 103], heldCourses: [100, 101, 102, 103]});
+  const second = runtime({store, courseIds: [100, 101, 102, 103]});
+  await second.settled();
+  await first.flushRequests();
+  await second.actions.setCourseIgnored('103', true);
+  await first.flushStorageEvents();
+  first.releaseCourse(100);
+  await first.flushRequests();
+  assert.ok(!first.requests.some(request => belongsToCourse(request, '103')));
+  first.releaseCourse(101); first.releaseCourse(102);
+  await first.settled();
+  assert.ok(first.model().coverage.includes('忽略课程 1'));
+});
+
+test('configuration backup filenames use the Beijing date across a UTC midnight boundary', async () => {
+  const app = runtime();
+  await app.settled();
+  app.tick(Date.parse('2026-12-06T17:00:00Z') - now);
+  assert.equal(app.actions.exportSettings().fileName, 'yuketang-settings-2026-12-07.json');
 });

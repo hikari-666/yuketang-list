@@ -1,37 +1,70 @@
 <!doctype html><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;font-family:Arial,"Microsoft YaHei",sans-serif}#app{display:flex;width:100vw;height:100vh;overflow:hidden}.left__menu{position:relative;width:70px;min-width:70px;max-width:70px;height:100vh;background:#33394f}.top>ul{list-style:none}.top>ul>li{height:80px;cursor:pointer}.viewContainer{width:100%;overflow:auto;overflow-x:hidden}.avatarContainer{height:70px}.avatarStyle{width:30px;height:30px;background:#f5d9ab;border-radius:50%;display:grid;place-items:center}.bottom{position:absolute;bottom:20px}button{font:inherit}
 </style><div id="app"><div class="left__menu"><div class="top"><div class="avatarContainer"><div class="avatarStyle">示</div></div><ul><li class="active"><span>▣</span><span>课程班级</span></li><li><span>▤</span><span>资源库</span></li><li><span>AI</span><span>AI空间</span></li></ul></div><div class="bottom">雨课堂官方导航 · 合成演示</div></div><div class="viewContainer"><div class="index__view">原生课程列表</div></div></div><script>
-const factory=new Function('actions','location',UI_CODE);
+const factory=new Function('actions','location','matchMedia',UI_CODE);
+const nativeDark=matchMedia('(prefers-color-scheme: dark)').matches;
+const media=new EventTarget();media.matches=nativeDark;media.set=value=>{media.matches=value;media.dispatchEvent(new Event('change'));};
 const loc={origin:'https://www.yuketang.cn',pathname:'/v2/web/index'};
-const ui=factory({refresh(){},ignore(){},restore(){},setAutoIgnore(){}},loc);
 const now=Date.now(),day=86400000,link='https://www.yuketang.cn/v2/web/index';
-const model={loading:false,fatal:'',profile:{name:'演示同学',university:'示例大学（合成演示）'},updatedAt:now,coverage:'合成演示数据，不来自任何真实账号或课程。',issues:[],ignored:[],autoIgnored:[],autoIgnoreReasons:{},autoIgnoreExpired:true,autoIgnoreCompleted:true,courses:[{id:'1',name:'示例课程 A',detailUrl:link,progress:{percent:68.5,completed:37,total:54},warnings:[]},{id:'2',name:'示例课程 B',detailUrl:link,progress:{percent:85,completed:17,total:20},warnings:[]}],tasks:[{key:'1:1',courseId:'1',title:'本周作业：知识回顾与章节练习',typeLabel:'作业',category:'homework',due:now+day*3,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'},{key:'2:2',courseId:'2',title:'阶段考试：单元学习检查',typeLabel:'考试',category:'exam',due:now+day*5,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'},{key:'1:3',courseId:'1',title:'学习材料：下节课预习资料',typeLabel:'图文',category:'course',due:now+day*6,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情'}],todoKeys:['1:1','2:2','1:3']};
+const calls={refresh:[],ignoreMany:[],restoreMany:[],course:[],imports:0};
+const courses=[{id:'1',name:'示例课程 A',detailUrl:link,progress:{percent:68.5,completed:37,total:54},tasksStatus:'ready',progressStatus:'ready',tasksUpdatedAt:now,progressUpdatedAt:now,warnings:[]},{id:'2',name:'示例课程 B',detailUrl:link,progress:{percent:85,completed:17,total:20},tasksStatus:'ready',progressStatus:'ready',tasksUpdatedAt:now,progressUpdatedAt:now,warnings:[]}];
+const makeTask=(id,title,typeLabel,category,courseId='1',extra={})=>({key:`${courseId}:${id}`,courseId,title,typeLabel,category,due:now+day*3+Number(id)*60000,completed:false,statusLabel:'未完成',url:link,linkLabel:'官方详情',stale:false,...extra});
+const featured=[makeTask(1,'本周作业：知识回顾与章节练习','作业','homework','1',{due:now+3600000}),makeTask(2,'阶段考试：单元学习检查','考试','exam','2'),makeTask(3,'学习材料：下节课预习资料','图文','course','1',{due:null}),makeTask(4,'待核对完成状态的任务','图文','course','1',{completed:null,statusLabel:'状态未知',due:now+3600000}),makeTask(5,'已完成的示例任务','作业','homework','1',{completed:true,statusLabel:'已完成',due:now+7200000})];
+const extraTasks=Array.from({length:70},(_,i)=>makeTask(100+i,`分页检查任务 ${i+1}`,i%3===0?'作业':i%3===1?'考试':'图文',i%3===0?'homework':i%3===1?'exam':'course',i%2?'1':'2'));
+const model={loading:false,fatal:'',accountVerified:true,theme:'light',profile:{name:'演示同学',university:'示例大学（合成演示）'},updatedAt:now,tasksUpdatedAt:now,progressUpdatedAt:now,refreshScope:'all',coverage:'合成演示数据，不来自任何真实账号或课程。',issues:[],ignored:[],autoIgnored:[],autoIgnoreReasons:{},ignoredCourses:[],autoIgnoreExpired:false,autoIgnoreCompleted:false,courses,availableCourses:courses.map(({id,name,detailUrl})=>({id,name,detailUrl})),tasks:[...featured,...extraTasks],todoKeys:['1:1','2:2']};
+let ui;
+const actions={refresh(scope){calls.refresh.push(scope);},ignore(){},restore(){},ignoreMany(keys){calls.ignoreMany.push([...keys]);},restoreMany(keys){calls.restoreMany.push([...keys]);},setAutoIgnore(rule,value){model[rule]=value;ui.render(model);},setTheme(value){model.theme=value;ui.render(model);},setCourseIgnored(id,ignored){calls.course.push([id,ignored]);},exportSettings(){return {data:{format:'test'},fileName:'anonymous-test.json'};},inspectImport(){return {manualCount:1,restoredCount:0,courseCount:0,theme:'dark'};},importSettings(){calls.imports++;return true;}};
+ui=factory(actions,loc,()=>media);
 const checks=[];function check(ok,name){checks.push({name,ok:!!ok});if(!ok)throw new Error(name)}
+const flush=async()=>{for(let i=0;i<5;i++)await Promise.resolve()};
 (async()=>{try{
- const native=document.querySelector('.index__view'),originalMenu=document.querySelector('ul'),course=originalMenu.querySelector('li:not(.ykt-dashboard-nav)');let originalClicks=0;course.addEventListener('click',()=>originalClicks++);
- ui.render(model);ui.setVisible(true,true);const host=document.getElementById('ykt-study-dashboard-v1'),r=host.shadowRoot;
- check(!host.hidden&&r.querySelectorAll('.card').length===4,'four panels appear without clicking');
- check(r.querySelector('#section-todo h2').textContent.includes('待办与课程任务')&&!r.querySelector('#section-course'),'todo and course tasks share one panel');
- model.todoKeys=['1:1','2:2'];ui.render(model);
- const merged=[...r.querySelectorAll('#list-todo [data-ignore]')].map(x=>x.dataset.ignore);
- check(merged.length===3&&new Set(merged).size===3&&r.querySelector('#list-todo [data-ignore="1:3"]').closest('.task').textContent.includes('课程任务'),'merged panel keeps non-todo tasks once and labels sources');
- const savedProgress=model.courses[0].progress;model.courses[0].progress=null;model.courses[0].progressLoading=true;ui.render(model);
- check(r.querySelector('#list-progress .progress-row').textContent.includes('正在读取官方课程进度')&&!r.querySelector('#list-progress .progress-row').textContent.includes('暂无法读取'),'pending progress is not a failed or fabricated value');
- model.courses[0].progress=savedProgress;model.courses[0].progressLoading=false;ui.render(model);
- check(host.parentElement.classList.contains('viewContainer'),'mounted inside native content');
- check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'one native dashboard entry');
- check(!r.querySelector('#reopen')&&!r.querySelector('#original'),'no floating opener or separate original page');
- course.click();check(originalClicks===1&&host.hidden&&getComputedStyle(native).display!=='none','native course event and content retained');
- check(course.className==='active'&&native.parentElement.classList.contains('viewContainer'),'native nodes and active class preserved');
- document.querySelector('.ykt-dashboard-native-entry').click();check(!host.hidden,'native dashboard entry returns all panels');
- model.profile.name='<img id="unsafe" onerror="alert(1)">';ui.render(model);check(!document.querySelector('#unsafe')&&r.querySelector('#greeting').textContent.includes('<img'),'profile is text not HTML');
- model.profile.name='演示同学';model.loading=true;ui.render(model);check([...r.querySelectorAll('[data-ignore]')].every(b=>b.disabled),'ignore disabled while loading');
- model.loading=false;for(let i=0;i<4;i++)ui.render(model);check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'render does not duplicate native entry');
- model.refreshAvailableAt=Date.now()+200;ui.render(model);check(r.querySelector('#refresh').disabled&&r.querySelector('#refresh').textContent.includes('秒后刷新')&&[...r.querySelectorAll('[data-refresh]')].every(b=>b.disabled),'cooldown blocks every refresh button with feedback');
- await new Promise(resolve=>setTimeout(resolve,250));check(!r.querySelector('#refresh').disabled&&[...r.querySelectorAll('[data-refresh]')].every(b=>!b.disabled),'cooldown ends without a full render');
- const rects=[...r.querySelectorAll('.card')].map(x=>x.getBoundingClientRect());check(rects.every(x=>x.top<innerHeight),'all four card headings visible on desktop');
+ const native=document.querySelector('.index__view'),courseMenu=document.querySelector('.left__menu ul>li:not(.ykt-dashboard-nav)');let originalClicks=0;courseMenu.addEventListener('click',()=>originalClicks++);
+ ui.render(model);ui.setVisible(true,true);const host=document.getElementById('ykt-study-dashboard-v1'),r=host.shadowRoot,$=q=>r.querySelector(q),rows=()=>[...r.querySelectorAll('#list-todo [data-task-key]')];
+ const clear=()=>{$('[data-tab="all"]').click();$('#clear-filters').click();};
+ check(!host.hidden&&!!$('.workspace')&&r.querySelectorAll('[data-tab]').length===3,'workbench opens automatically with three task tabs');
+ check(host.parentElement.classList.contains('viewContainer')&&document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'one entry mounted in native content');
+ check(!$('#reopen')&&!$('#original')&&!$('#section-course'),'no floating opener or duplicate course-task panel');
+ check(r.querySelectorAll('.kpi').length===4&&$('#kpi-tasks').textContent==='75','four KPIs use actual loaded task count');
+ check(rows().length===60&&!$('#load-more').hidden,'first task page contains at most sixty rows');
+ $('#load-more').click();check(rows().length===75&&$('#load-more').hidden,'load more reveals remaining loaded rows');
+ check($('#kpi-urgent').textContent==='1'&&r.querySelectorAll('#list-focus .focus-item').length===1,'24-hour focus excludes unknown, completed and missing deadlines');
+ check($('#list-todo [data-task-key="1:1"]').textContent.includes('官方待办')&&$('#list-todo [data-task-key="1:3"]').textContent.includes('课程任务'),'merged tasks retain reliable source labels');
+ clear();$('#search').value='图文';$('#search').dispatchEvent(new Event('input',{bubbles:true}));check(rows().length>0&&rows().every(x=>x.textContent.includes('图文')),'search matches official task type');
+ clear();$('[data-tab="homework"]').click();check(rows().length>0&&rows().every(x=>x.textContent.includes('作业')),'homework tab filters the merged dataset');
+ $('[data-tab="exam"]').click();check(rows().length>0&&rows().every(x=>x.textContent.includes('考试')),'exam tab filters the merged dataset');
+ clear();$('#state-filter').value='unknown';$('#state-filter').dispatchEvent(new Event('change',{bubbles:true}));check(rows().length===1&&rows()[0].textContent.includes('状态未知'),'unknown completion remains a separate filter');
+ clear();const chip=[...r.querySelectorAll('[data-type]')].find(x=>x.dataset.type==='图文');chip.click();check(rows().length>0&&rows().every(x=>x.textContent.includes('图文')),'type capsules filter real types');
+ clear();$('#course-filter').value='1';$('#course-filter').dispatchEvent(new Event('change',{bubbles:true}));const savedCourses=model.courses,savedAvailable=model.availableCourses,savedTasks=model.tasks;model.loading=true;model.courses=[];model.availableCourses=[];model.tasks=[];ui.render(model);check($('#course-filter').value==='1','course selection survives identity and data loading');
+ check($('#kpi-tasks').textContent==='读取中','missing data while loading is not displayed as a real zero');
+ model.identityPending=true;model.refreshScope='progress';ui.render(model);check($('#kpi-tasks').textContent==='读取中','a scoped refresh cannot show a false zero before account verification');model.identityPending=false;model.refreshScope='all';
+ model.loading=false;model.courses=savedCourses;model.availableCourses=savedAvailable;model.tasks=savedTasks;ui.render(model);check($('#course-filter').value==='1','valid course selection survives refresh completion');clear();
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));check(r.activeElement===$('#search'),'Ctrl+K focuses the existing search field');
+ $('#theme-select').value='dark';$('#theme-select').dispatchEvent(new Event('change',{bubbles:true}));await flush();check(host.dataset.theme==='dark'&&document.getElementById('app').dataset.yktDashboardTheme==='dark','dark theme covers shadow and native rail');
+ $('#theme-select').value='system';$('#theme-select').dispatchEvent(new Event('change',{bubbles:true}));await flush();check(host.dataset.theme===(media.matches?'dark':'light'),'system theme resolves current browser preference');
+ media.set(true);check(host.dataset.theme==='dark'&&document.getElementById('app').dataset.yktDashboardTheme==='dark'&&$('#theme-select').value==='system','system dark change updates dashboard and native rail without refresh');
+ media.set(false);check(host.dataset.theme==='light'&&document.getElementById('app').dataset.yktDashboardTheme==='light'&&$('#theme-setting').value==='system','system light change updates dashboard and native rail without refresh');
+ $('#theme-select').value='light';$('#theme-select').dispatchEvent(new Event('change',{bubbles:true}));await flush();check(host.dataset.theme==='light','light theme can be restored');
+ media.set(true);check(host.dataset.theme==='light'&&$('#theme-select').value==='light','explicit light theme does not follow system changes');media.set(nativeDark);
+ clear();let inputs=[...r.querySelectorAll('[data-task-select]')];inputs[0].click();inputs=[...r.querySelectorAll('[data-task-select]')];inputs[3].dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}));check(r.querySelectorAll('[data-task-select]:checked').length===4,'Shift click selects a contiguous task range');
+ $('#ignore-selected').click();await flush();check(calls.ignoreMany.at(-1).length===4,'batch ignore passes selected task keys once');
+ clear();$('#select-all').click();check(r.querySelectorAll('[data-task-select]:checked').length===60,'select all applies only to the current sixty visible rows');clear();
+ for(const scope of ['tasks','progress','all'])$(`[data-refresh="${scope}"]`).click();await flush();check(JSON.stringify(calls.refresh.slice(-3))===JSON.stringify(['tasks','progress','all']),'refresh controls pass their actual requested scopes');
+ model.loading=true;ui.render(model);check([...r.querySelectorAll('[data-ignore],[data-task-select],[data-refresh]')].every(x=>x.disabled),'pending refresh blocks writes and overlapping refreshes');model.loading=false;ui.render(model);
+ model.refreshAvailableAt=Date.now()+300;ui.render(model);check($('#refresh').disabled&&$('#refresh').textContent.includes('秒后刷新'),'cooldown gives visible remaining time');await new Promise(resolve=>setTimeout(resolve,350));check(!$('#refresh').disabled,'cooldown ends without a full data render');model.refreshAvailableAt=0;
+ const progressSaved=courses[0].progress;courses[0].progress=null;courses[0].progressLoading=true;courses[0].progressStatus='loading';ui.render(model);check($('#list-progress .progress-row').textContent.includes('正在读取官方课程进度')&&!$('#list-progress .progress-row').textContent.includes('读取失败'),'pending official progress is not treated as failure');
+ courses[0].progressLoading=false;courses[0].progressStatus='not-loaded';ui.render(model);check($('#list-progress .progress-row').textContent.includes('尚未读取'),'unread progress is labelled explicitly');courses[0].progress=progressSaved;courses[0].progressStatus='stale';courses[0].progressStale=true;courses[0].progressUpdatedAt=now-day;model.tasks[0].stale=true;ui.render(model);check($('#list-progress .progress-row').textContent.includes('上次数据')&&$('#list-todo .badge.stale'),'stale tasks and progress keep their old values with labels');courses[0].progressStatus='ready';courses[0].progressStale=false;model.tasks[0].stale=false;
+ model.profile.name='<img id="unsafe" onerror="alert(1)">';model.tasks[0].url='javascript:alert(1)';ui.render(model);check(!document.querySelector('#unsafe')&&!r.querySelector('#unsafe')&&$('#greeting').textContent.includes('<img')&&![...r.querySelectorAll('a')].some(a=>a.href.startsWith('javascript:')),'profile and official links cannot inject markup or script');model.profile.name='演示同学';model.tasks[0].url=link;
+ model.ignored=['1:1','2:2'];ui.render(model);$('#ignored-toggle').click();check($('#settings').open,'ignored management opens grouped settings');$('#restore-all').click();$('#restore-selected').click();await flush();check(calls.restoreMany.at(-1).length===2,'batch restore passes current ignored keys');
+ $('[data-setting-page="courses"]').click();const courseToggle=r.querySelector('[data-course-visible]');courseToggle.click();await flush();check(calls.course.at(-1)[0]==='1'&&calls.course.at(-1)[1]===true,'course visibility setting requests local course ignore');
+ const importPage=[...r.querySelectorAll('[data-setting-page]')].find(x=>x.textContent.includes('备份')||x.textContent.includes('导入'));if(!importPage)throw new Error('Import settings page missing');importPage.click();$('#import-text').value='{"format":"test"}';$('#import-text').dispatchEvent(new Event('input',{bubbles:true}));$('#inspect-import').click();await flush();const oldConfirm=window.confirm;window.confirm=()=>true;$('#import-settings').click();await flush();window.confirm=oldConfirm;check(calls.imports===1&&$('#import-summary').textContent.includes('已导入'),'configuration import requires inspection and confirmation');
+ model.accountVerified=false;ui.render(model);check($('#export-settings').disabled&&$('#import-settings').disabled&&[...r.querySelectorAll('[data-course-visible]')].every(x=>x.disabled),'unverified account locks configuration transfer and course writes');model.accountVerified=true;$('#settings-close').click();model.ignored=[];ui.render(model);
+ courseMenu.click();check(originalClicks===1&&host.hidden&&getComputedStyle(native).display!=='none','native course handler and page are preserved');document.querySelector('.ykt-dashboard-native-entry').click();check(!host.hidden,'native dashboard entry restores the workbench');
+ for(let i=0;i<3;i++)ui.render(model);check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'repeated renders do not duplicate navigation');
+ const workspace=$('.workspace').getBoundingClientRect(),task=$('#list-todo').getBoundingClientRect();check(workspace.width>0&&task.width>0&&document.documentElement.scrollWidth<=innerWidth+2,'layout stays inside viewport');
+ if(new URLSearchParams(location.search).has('preview')){clear();model.tasks=[...featured.slice(0,3),makeTask(201,'第 6 章课件与课堂练习','课件','homework'),makeTask(202,'本周课程阅读材料','图文','course','2'),makeTask(203,'第 7 单元学习任务','视频','course','2'),makeTask(204,'实验预习：测量系统基础','图文','course')];model.todoKeys=['1:1','2:2'];model.theme=new URLSearchParams(location.search).get('theme')==='dark'?'dark':'light';for(const course of model.courses)course.progressUpdatedAt=now;ui.render(model);}
  document.title='PASS '+checks.length;
-}catch(e){document.title='FAIL '+e.message}
-const result=document.createElement('pre');result.id='ui-check-result';result.hidden=true;result.textContent=JSON.stringify(checks);document.body.appendChild(result);
+}catch(e){document.title='FAIL '+e.message;}
+ const result=document.createElement('pre');result.id='ui-check-result';result.hidden=true;result.textContent=JSON.stringify(checks);document.body.appendChild(result);window.__workbenchChecks=checks;
 })();
+
 </script>

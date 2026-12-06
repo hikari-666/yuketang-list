@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      1.3.0
-// @description  首页学习仪表盘：合并待办与课程任务、作业、考试及官方进度；默认忽略过期和已完成任务，仅只读查询。
+// @version      2.0.0
+// @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
 // @supportURL   https://github.com/hikari-666/yuketang-list/issues

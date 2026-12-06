@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      1.3.0
-// @description  首页学习仪表盘：合并待办与课程任务、作业、考试及官方进度；默认忽略过期和已完成任务，仅只读查询。
+// @version      2.0.0
+// @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
 // @supportURL   https://github.com/hikari-666/yuketang-list/issues
@@ -152,6 +152,42 @@
     }
     return {keys, reasons};
   }
+  function parseSettingsImport(text, account) {
+    if (typeof text !== 'string' || text.length > 1048576) throw new Error('配置文件过大或不是文本');
+    let data;
+    try { data = JSON.parse(text); } catch { throw new Error('配置不是有效的 JSON'); }
+    if (!data || Array.isArray(data) || data.format !== 'yuketang-study-dashboard' || data.version !== 1) throw new Error('不是受支持的雨课堂仪表盘配置');
+    if (Object.keys(data).some(key => !['format', 'version', 'account', 'settings'].includes(key))) throw new Error('配置包含未知字段');
+    if (typeof data.account !== 'string' || id(data.account) !== id(account)) throw new Error('配置属于其他账号，不能导入');
+    const raw = data.settings;
+    if (!raw || Array.isArray(raw) || typeof raw !== 'object') throw new Error('配置缺少设置内容');
+    const fields = ['autoIgnoreExpired', 'autoIgnoreCompleted', 'theme', 'ignoredTasks', 'restored', 'ignoredCourses'];
+    if (Object.keys(raw).some(key => !fields.includes(key)) || fields.some(key => !Object.hasOwn(raw, key))) throw new Error('配置字段不完整或包含未知字段');
+    if (typeof raw.autoIgnoreExpired !== 'boolean' || typeof raw.autoIgnoreCompleted !== 'boolean' || !['system', 'light', 'dark'].includes(raw.theme)) throw new Error('配置开关或主题无效');
+    const list = (value, pattern) => {
+      if (!Array.isArray(value) || value.length > 10000 || value.some(key => typeof key !== 'string' || !pattern.test(key))) throw new Error('配置中的忽略记录无效');
+      return [...new Set(value)];
+    };
+    const ignoredTasks = list(raw.ignoredTasks, /^[1-9]\d*:[1-9]\d*$/);
+    const ignoredCourses = list(raw.ignoredCourses, /^[1-9]\d*$/);
+    if (!raw.restored || Array.isArray(raw.restored) || typeof raw.restored !== 'object' || Object.keys(raw.restored).length > 10000) throw new Error('配置中的恢复记录无效');
+    const restored = {};
+    for (const [key, value] of Object.entries(raw.restored)) {
+      if (!/^[1-9]\d*:[1-9]\d*$/.test(key) || typeof value !== 'string' || value.length >= 200) throw new Error('配置中的恢复记录无效');
+      if (!ignoredTasks.includes(key)) restored[key] = value;
+    }
+    return {autoIgnoreExpired: raw.autoIgnoreExpired, autoIgnoreCompleted: raw.autoIgnoreCompleted, theme: raw.theme, ignoredTasks, restored, ignoredCourses};
+  }
+
+  function todoItems(data) {
+    if (!data || !Array.isArray(data.result)) throw new Error('待办列表结构已变化');
+    const expected = number(data.count?.total);
+    if (expected !== null && expected !== data.result.length) throw new Error('待办条数不一致，可能未完整返回');
+    for (const item of data.result) {
+      try { id(item?.leaf_id); } catch { throw new Error('部分待办缺少任务标识，未能完整读取'); }
+    }
+    return data.result;
+  }
   // Network: the only request entry point. GET alone does not imply read-only.
   let activeReads = 0;
   const waitingReads = [];
@@ -213,78 +249,94 @@ function createDashboardUI(actions) {
     const root = host.attachShadow({mode: 'open'});
     const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
     const safeUrl = value => {
-        if (!value) return '';
         try {
             const url = new URL(value, 'https://www.yuketang.cn');
-            return url.protocol === 'https:' && !url.username && !url.password && !url.port && (url.hostname === 'yuketang.cn' || url.hostname.endsWith('.yuketang.cn')) ? esc(url.href) : '';
+            return value && url.protocol === 'https:' && !url.username && !url.password && !url.port && (url.hostname === 'yuketang.cn' || url.hostname.endsWith('.yuketang.cn')) ? esc(url.href) : '';
         } catch { return ''; }
     };
-    const time = value => Number.isFinite(Number(value)) && Number(value) > 0 ? new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}).format(Number(value)) : '未提供';
-    let model = {loading: true, fatal: '', courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, profile: {}, updatedAt: null, coverage: '', issues: []};
-    let selectedCourse = '', search = '', showIgnored = false, showSettings = false;
+    const stampFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false});
+    const dateFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full'});
+    const hourFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', hour: 'numeric', hour12: false});
+    const fullFormat = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full', timeStyle: 'short', hour12: false});
+    const validDate = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+    const time = value => validDate(value) ? stampFormat.format(value) : '未提供';
+    let model = {loading: true, fatal: '', profile: {}, courses: [], availableCourses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, ignoredCourses: [], autoIgnoreExpired: true, autoIgnoreCompleted: true, theme: 'system', accountVerified: false, refreshScope: 'all', issues: []};
+    let selectedCourse = '', search = '', stateFilter = 'all', selectedType = '', tab = 'all', limit = 60;
+    let settingsPage = 'appearance', actionError = '', courseSignature = '', typeSignature = '', lastSelected = null, lastRestored = null, importReport = null;
+    let ignoredLimit = 60, cooldownTimer;
+    const selected = new Set(), selectedIgnored = new Set();
     let app = null, view = null, menu = null, entry = null, profileName = null;
     let requestedVisible = false, nativeViewRequested = false;
+    const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : {matches: false};
     const pageStyle = document.createElement('style');
     pageStyle.id = 'ykt-study-dashboard-portal-style-v1';
     pageStyle.textContent = `
-      #app.ykt-dashboard-portal-v1{background:#f4f6fa}
-      #app.ykt-dashboard-portal-v1>.left__menu{width:220px!important;min-width:220px!important;max-width:220px!important;flex:0 0 220px;background:#535bb0!important;color:#fff;border-radius:0 16px 16px 0}
+      #app.ykt-dashboard-portal-v1{--ykt-rail:#535bb0;--ykt-rail-text:#f3f4ff;--ykt-page:#f4f6fa;background:var(--ykt-page)}
+      #app.ykt-dashboard-portal-v1[data-ykt-dashboard-theme=dark]{--ykt-rail:#20253b;--ykt-rail-text:#dce3ff;--ykt-page:#111522}
+      #app.ykt-dashboard-portal-v1>.left__menu{width:220px!important;min-width:220px!important;max-width:220px!important;flex:0 0 220px;background:var(--ykt-rail)!important;color:var(--ykt-rail-text);border-radius:0 16px 16px 0}
       #app.ykt-dashboard-portal-v1>.left__menu>.top{width:100%;height:calc(100% - 112px);display:flex;flex-direction:column;overflow:hidden}
-      #app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{width:100%!important;height:190px!important;min-height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;box-sizing:border-box}
-      #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:64px!important;height:64px!important;border-radius:50%;overflow:hidden}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{width:100%!important;height:180px!important;min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;box-sizing:border-box}
+      #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:60px!important;height:60px!important;border-radius:50%;overflow:hidden}
       #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle img{width:100%;height:100%}
-      #app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{color:#fff;font:16px/1.4 "Microsoft YaHei",sans-serif;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{color:var(--ykt-rail-text);font:16px/1.4 "Microsoft YaHei",sans-serif;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       #app.ykt-dashboard-portal-v1>.left__menu>.top>ul{width:100%;padding:0!important;margin:0!important;overflow:auto;flex:1;min-height:0;scrollbar-width:thin}
-      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{width:100%!important;height:58px!important;min-height:58px;box-sizing:border-box;display:flex!important;flex-direction:row!important;align-items:center;justify-content:flex-start;gap:14px;padding:0 26px!important;color:#f0f1ff!important;font-size:15px!important;border-radius:0}
+      #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{width:100%!important;height:58px!important;min-height:58px;box-sizing:border-box;display:flex!important;flex-direction:row!important;align-items:center;justify-content:flex-start;gap:14px;padding:0 26px!important;color:var(--ykt-rail-text)!important;font-size:15px!important;border-radius:0}
       #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li>span{width:auto!important;margin:0!important;line-height:1.4!important}
       #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li>.icon,#app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li>i{width:24px;min-width:24px;height:24px;font-size:24px;color:inherit;flex:none;margin:0!important}
       #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li:hover,#app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li.active{background:#ffffff18!important}
       #app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li.active:not(.ykt-dashboard-nav){background:transparent!important}
       #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li.ykt-dashboard-nav{padding:0!important;background:transparent}
-      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{width:100%;height:100%;border:0;display:flex;align-items:center;gap:14px;padding:0 26px;background:transparent;color:#fff;font:600 15px/1.4 "Microsoft YaHei",sans-serif;text-align:left;cursor:pointer;box-sizing:border-box}
-      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry:focus-visible{outline:3px solid #c8d1ff;outline-offset:-4px}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{width:100%;height:100%;border:0;display:flex;align-items:center;gap:14px;padding:0 26px;background:transparent;color:var(--ykt-rail-text);font:600 15px/1.4 "Microsoft YaHei",sans-serif;text-align:left;cursor:pointer;box-sizing:border-box}
+      #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry:focus-visible{outline:3px solid #b8c4ff;outline-offset:-4px}
       #app.ykt-dashboard-portal-v1 .ykt-dashboard-nav.active .ykt-dashboard-native-entry{background:#ffffff19}
       #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-icon{width:24px;min-width:24px;text-align:center;font-size:23px;line-height:1}
-      #app.ykt-dashboard-portal-v1>.left__menu>.bottom{width:100%;box-sizing:border-box;padding:0 18px;color:#e3e6ff}
-      #app.ykt-dashboard-portal-v1>.left__menu>.bottom>a{color:#e3e6ff!important}
+      #app.ykt-dashboard-portal-v1>.left__menu>.bottom{width:100%;box-sizing:border-box;padding:0 18px;color:var(--ykt-rail-text)}
+      #app.ykt-dashboard-portal-v1>.left__menu>.bottom>a{color:var(--ykt-rail-text)!important}
       #app.ykt-dashboard-portal-v1>.viewContainer{flex:1;min-width:0;width:auto!important;height:100%;overflow:auto;overflow-x:hidden}
       #app.ykt-dashboard-portal-v1>.viewContainer.ykt-dashboard-content-active>:not(#ykt-study-dashboard-v1){display:none!important}
-      #ykt-study-dashboard-v1{display:block;width:100%;height:100%;min-width:0;box-sizing:border-box}
-      #ykt-study-dashboard-v1[hidden]{display:none!important}
-      @media(max-width:760px){
-        #app.ykt-dashboard-portal-v1>.left__menu{width:70px!important;min-width:70px!important;max-width:70px!important;flex-basis:70px;border-radius:0}
-        #app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{height:100px!important;min-height:100px;gap:0}
-        #app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:36px!important;height:36px!important}
-        #app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{display:none}
-        #app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{height:72px!important;min-height:72px;flex-direction:column!important;justify-content:center;gap:5px;padding:7px 1px!important;font-size:11px!important}
-        #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{flex-direction:column;justify-content:center;gap:5px;padding:7px 1px;font-size:11px}
-        #app.ykt-dashboard-portal-v1 .ykt-dashboard-native-label{font-size:10px;white-space:nowrap}
-        #app.ykt-dashboard-portal-v1>.left__menu>.bottom{padding:0 3px}
-      }`;
+      #ykt-study-dashboard-v1{display:block;width:100%;height:100%;min-width:0;box-sizing:border-box}#ykt-study-dashboard-v1[hidden]{display:none!important}
+      @media(max-width:850px){#app.ykt-dashboard-portal-v1>.left__menu{width:70px!important;min-width:70px!important;max-width:70px!important;flex-basis:70px;border-radius:0}#app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{height:100px!important;min-height:100px;gap:0}#app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:36px!important;height:36px!important}#app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{display:none}#app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{height:72px!important;min-height:72px;flex-direction:column!important;justify-content:center;gap:5px;padding:7px 1px!important;font-size:11px!important}#app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{flex-direction:column;justify-content:center;gap:5px;padding:7px 1px;font-size:11px}#app.ykt-dashboard-portal-v1 .ykt-dashboard-native-label{font-size:10px;white-space:nowrap}#app.ykt-dashboard-portal-v1>.left__menu>.bottom{padding:0 3px}}
+    `;
     (document.head || document.documentElement).appendChild(pageStyle);
     root.innerHTML = `
       <style>
-        :host{all:initial;display:block;width:100%;height:100%;color:#283247;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light}:host([hidden]){display:none!important}
-        *,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}
-        button,input,select{font:inherit}button{cursor:pointer;border:1px solid #dce2ed;border-radius:8px;background:#fff;color:#53617b;padding:7px 11px}button:hover{background:#f2f4fd;border-color:#bdc5e6}button:disabled{cursor:wait;opacity:.55}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #abb9ff;outline-offset:2px}a{color:#5278c9;text-decoration:none}a:hover{text-decoration:underline}
-        .shell{min-height:100%;background:#f4f6fa;padding:20px 26px 26px}.school{font-size:13px;font-weight:600;color:#7f8aa0;letter-spacing:.3px;margin:0 0 13px 2px}.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;border-radius:15px;padding:20px 24px;box-shadow:0 3px 15px #23365d04}h1{font-size:25px;line-height:1.35;margin:0;letter-spacing:.3px}.greeting-mark{display:inline-block;margin-right:9px;font-size:24px}.hero-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.date{font-size:13px;color:#8c95a5;margin-right:7px}.primary{background:#4b7ded;border-color:#4b7ded;color:#fff}.primary:hover{background:#396ce0;color:#fff}.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:14px 0 8px}.toolbar input,.toolbar select{min-height:34px;border:1px solid #e0e5ef;border-radius:8px;background:#fff;color:#66738b;padding:6px 10px}.toolbar select{max-width:250px}.toolbar input{min-width:130px;max-width:290px;flex:1}.update{margin-left:auto;color:#98a0b0;font-size:11px}.coverage{font-size:11px;line-height:1.5;color:#8a95a9;margin:0 2px 12px}.settings{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;background:#fff;border:1px solid #e8ebf4;padding:12px 16px;border-radius:12px;margin-bottom:12px;color:#65728a;font-size:12px}.settings label{display:flex;align-items:center;gap:7px}.settings input{accent-color:#625bb2;width:15px;height:15px}.settings-note{color:#9aa4b4;font-size:11px}
-        .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}.card{min-width:0;background:#fff;border-radius:15px;overflow:hidden;box-shadow:0 3px 14px #263c6004;border:1px solid #edf0f6}.card.progress-card{grid-column:span 3}.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 18px 12px;border-bottom:1px solid #eff1f5}.card h2{display:flex;align-items:center;gap:9px;font-size:17px;line-height:1.4;margin:0}.dot{width:8px;height:8px;flex:none;background:var(--accent);border-radius:50%}.count{color:#98a2b4;font-size:11px;font-weight:500;background:#f5f6fa;padding:1px 6px;border-radius:6px}.card-sub{font-size:10px;color:#9ca5b4;margin:4px 0 0 17px}.refresh-card{padding:4px 7px;font-size:15px;border-color:transparent;color:#9aa7bd}.list{height:210px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#dce2ee transparent}.card:nth-child(n+4) .list{height:260px}.task{padding:12px 17px;border-bottom:1px solid #f0f2f6}.task:last-child{border-bottom:0}.task-title{font-size:13px;font-weight:550;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.task-title a{color:#303a50}.task-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:6px 0}.course-name{font-size:11px;color:#95a0b2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{font-size:10px;border-radius:5px;padding:1px 5px;color:#8291a9;background:#f3f5fa}.badge.done{color:#378163;background:#edf8f2}.badge.pending{color:#b2883c;background:#fff7e4}.badge.unknown{color:#9681a4;background:#f7f0fb}.task-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.deadline{font-size:10px;color:#a1a9b7}.countdown{font-size:11px;color:#7a90bd;margin-right:5px;display:block}.countdown.expired{color:#cf9284}.ignore{flex:none;font-size:10px;color:#cb8f9c;background:#fffafb;border-color:#f0dfe5;padding:3px 6px}.ignore:hover{background:#fff1f5}.link-label{display:inline-block;font-size:10px;color:#92a4c5;margin-top:3px}.empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;color:#a5aebb;padding:24px 17px;font-size:12px}.empty-mark{color:#d8deea;font-size:24px}.subtle{color:#9ba6b8;font-size:11px}.loading-dot{width:23px;height:23px;border:3px solid #e8edf8;border-top-color:#829be0;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
-        .progress-row{padding:16px 20px;border-bottom:1px solid #f0f2f6}.progress-row:last-child{border:0}.progress-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.progress-title{font-size:14px;font-weight:550;color:#44516b}.percent{font-size:20px;font-weight:700;color:#8b70cc;white-space:nowrap}.meter{display:block;width:100%;height:7px;margin:9px 0 6px;border:0;background:#f0f2f7;border-radius:7px;overflow:hidden}.meter::-webkit-progress-bar{background:#eef1f6}.meter::-webkit-progress-value{background:linear-gradient(90deg,#aaa0de,#8773cb);border-radius:7px}.meter::-moz-progress-bar{background:#9781d4;border-radius:7px}.progress-meta{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:#9ea9ba}.warning{color:#ba9a69;font-size:11px;margin-top:8px}.notice{padding:11px 14px;margin:10px 0;background:#fff6e9;color:#94723f;border:1px solid #f5e4c5;border-radius:10px;font-size:12px}.notice.error{background:#fff1f1;color:#b06d6d;border-color:#f4d5d5}.notice summary{cursor:pointer}.notice ul{margin:7px 0 0;padding-left:18px}.ignored-panel{background:#fff;border:1px solid #e9edf4;border-radius:12px;overflow:hidden;margin:0 0 14px}.ignored-head{background:#fafbfe;padding:12px 17px;font-size:13px;font-weight:600}.ignored-list{max-height:240px;overflow:auto}.ignored-row{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:10px 17px;border-top:1px solid #f0f2f6;font-size:12px}.ignored-row>span{overflow-wrap:anywhere}.ignored-row button{font-size:11px;padding:5px 9px}
-        @media(min-width:1600px){.shell{padding:26px 36px 30px}.hero{padding:23px 28px}.grid{gap:20px}.list{height:230px}.card:nth-child(n+4) .list{height:280px}}
-        @media(max-width:1100px){.shell{padding:17px}.hero{padding:18px}.hero h1{font-size:22px}.date{width:100%;text-align:right;font-size:11px}.hero-actions{gap:6px}.card-head{padding:14px}.task{padding:11px 13px}.card h2{font-size:15px}}
-        @media(max-width:960px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card.progress-card{grid-column:span 2}.list,.card:nth-child(n+4) .list{height:230px}}
-        @media(max-width:760px){.shell{padding:12px}.hero{padding:16px;align-items:flex-start;flex-direction:column;gap:13px}.hero-actions{justify-content:flex-start}.date{width:auto;text-align:left}.school{font-size:11px}.toolbar select{max-width:100%;width:100%}.toolbar input{max-width:none;min-width:100px}.update{margin-left:0;width:100%}.grid{display:block}.card{margin-bottom:13px}.list,.card:nth-child(n+4) .list{height:240px}.coverage{font-size:10px}.card h2{font-size:16px}}
-        @media(prefers-reduced-motion:reduce){.loading-dot{animation:none}}
+        :host{all:initial;--bg:#f4f6fa;--surface:#fff;--surface-2:#f8f9fc;--text:#273247;--muted:#8994a8;--border:#e7ebf3;--accent:#6575d6;--accent-soft:#eef0fc;--green:#358568;--amber:#b78132;--red:#c66b75;--shadow:0 4px 22px #283a6105;display:block;width:100%;height:100%;font:13px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--text);color-scheme:light}
+        :host([data-theme=dark]){--bg:#111522;--surface:#1a2030;--surface-2:#20283a;--text:#e4e9f5;--muted:#91a0b9;--border:#2d374d;--accent:#a6b1ff;--accent-soft:#2c3655;--green:#85c7a9;--amber:#e3ba77;--red:#ed9da6;--shadow:none;color-scheme:dark}
+        *,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}button,input,select,textarea{font:inherit}button,a,input,select,textarea{-webkit-tap-highlight-color:transparent}button{cursor:pointer;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);padding:6px 10px}button:hover{background:var(--accent-soft);border-color:var(--accent)}button:disabled{cursor:not-allowed;opacity:.48}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}input,select,textarea{border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);padding:7px 9px}input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;padding:0;flex:none}select{max-width:100%}.shell{min-height:100%;background:var(--bg);padding:18px 24px 26px;transition:background .16s,color .16s}.command{height:54px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--border);margin-bottom:18px}.brand{display:flex;align-items:center;gap:9px;white-space:nowrap;font-weight:700;font-size:16px}.brand-mark{width:29px;height:29px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);border-radius:8px}.version{font-size:10px;font-weight:500;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:1px 5px}.search-wrap{position:relative;margin-left:auto;min-width:140px;max-width:330px;flex:1}.search-wrap input{width:100%;padding:7px 58px 7px 11px;background:var(--surface)}kbd{position:absolute;right:8px;top:8px;font:10px/1.4 inherit;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px;pointer-events:none}.command-actions{display:flex;gap:6px;align-items:center}.command-actions select{width:84px;font-size:11px;padding:6px}.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}.primary:hover{background:var(--accent);filter:brightness(.95);color:var(--surface)}.intro{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:15px}.intro h1{font-size:19px;line-height:1.4;margin:0 0 3px}.subtle{font-size:11px;color:var(--muted)}.intro-side{text-align:right;max-width:48%}.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}.kpi{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:13px 15px;box-shadow:var(--shadow)}.kpi-label{font-size:11px;color:var(--muted);margin-bottom:4px}.kpi-value{font-size:24px;line-height:1.2;font-weight:700;font-variant-numeric:tabular-nums}.kpi-value.partial{font-size:18px}.kpi-icon{font-size:21px;color:var(--accent);opacity:.72}.workspace{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(270px,1fr);gap:16px;align-items:start}.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);min-width:0}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 17px;border-bottom:1px solid var(--border)}.panel-title{font-size:14px;line-height:1.4;font-weight:700;margin:0}.panel-title .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:8px}.panel-note{font-size:10px;color:var(--muted);margin-top:3px}.icon-button{font-size:17px;line-height:1;padding:5px 7px;border-color:transparent;color:var(--muted)}.tabs{display:flex;gap:3px;align-items:center;padding:10px 14px 0;border-bottom:1px solid var(--border)}.tab{display:flex;align-items:center;gap:7px;border:0;border-bottom:2px solid transparent;border-radius:0;padding:9px 11px;background:transparent;color:var(--muted);font-weight:600;white-space:nowrap}.tab.active{color:var(--accent);border-bottom-color:var(--accent)}.count{font-size:10px;line-height:1.5;border-radius:5px;padding:0 5px;background:var(--surface-2);color:var(--muted)}.filters{display:flex;flex-wrap:wrap;gap:7px;padding:12px 16px 7px}.filters select{font-size:11px;max-width:54%}.types{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 11px}.chip{font-size:10px;padding:3px 8px;border-radius:15px;color:var(--muted);background:var(--surface-2)}.chip.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}.bulkbar{display:flex;align-items:center;gap:9px;padding:8px 17px;background:var(--surface-2);border-top:1px solid var(--border);border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)}.bulkbar label{display:flex;align-items:center;gap:6px}.bulkbar button{font-size:11px;padding:4px 8px;margin-left:auto}.task-list{height:486px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border) transparent}.task{display:flex;align-items:center;gap:10px;padding:13px 17px;border-bottom:1px solid var(--border);min-height:82px}.task:last-child{border-bottom:0}.task-main{min-width:0;flex:1}.task-title{font-size:13px;font-weight:600;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.task-title a{color:var(--text)}.task-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px;min-width:0}.course-name{font-size:10px;color:var(--muted);max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.badge{display:inline-block;font-size:10px;line-height:1.6;border-radius:4px;padding:0 5px;background:var(--surface-2);color:var(--muted);white-space:nowrap}.badge.pending{color:var(--amber)}.badge.done{color:var(--green)}.badge.unknown,.badge.stale{color:var(--red)}.task-due{width:118px;flex:none;text-align:right;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}.countdown{display:block;font-size:11px;color:var(--accent);white-space:nowrap}.countdown.expired{color:var(--red)}.task-actions{display:flex;gap:5px;align-items:center;flex:none}.task-actions a,.task-actions button{font-size:10px;border-radius:5px;padding:4px 6px}.task-actions .ignore{color:var(--red);border-color:transparent;background:transparent}.load-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 17px;border-top:1px solid var(--border);font-size:10px;color:var(--muted)}.load-row button{font-size:11px;padding:4px 10px}.side{display:grid;gap:16px}.focus-list{max-height:330px;overflow:auto}.focus-item{padding:12px 16px;border-bottom:1px solid var(--border)}.focus-item:last-child{border:0}.focus-title{font-size:12px;font-weight:600;line-height:1.5}.focus-meta{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:10px;color:var(--muted)}.focus-meta .countdown{font-size:10px;color:var(--red)}.progress-list{max-height:340px;overflow:auto;scrollbar-width:thin}.progress-row{padding:12px 16px;border-bottom:1px solid var(--border)}.progress-row:last-child{border:0}.progress-top{display:flex;align-items:center;justify-content:space-between;gap:9px}.progress-title{color:var(--text);font-size:12px;font-weight:600;overflow-wrap:anywhere}.percent{font-size:16px;color:var(--accent);font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}.meter{display:block;width:100%;height:5px;background:var(--border);border:0;border-radius:5px;margin:7px 0;overflow:hidden}.meter::-webkit-progress-bar{background:var(--border)}.meter::-webkit-progress-value{background:var(--accent);border-radius:5px}.meter::-moz-progress-bar{background:var(--accent);border-radius:5px}.progress-meta{display:flex;justify-content:space-between;align-items:center;gap:6px;color:var(--muted);font-size:10px}.progress-state{margin:6px 0;font-size:11px;color:var(--muted)}.progress-state.error{color:var(--red)}.empty{min-height:145px;padding:26px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;text-align:center;color:var(--muted);font-size:12px}.empty-mark{font-size:23px;color:var(--border)}.notice{font-size:11px;line-height:1.7;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--amber);margin:0 0 12px}.notice.error{color:var(--red)}.notice summary{cursor:pointer}.notice ul{margin:5px 0 0;padding-left:18px}.notice button{float:right;padding:0 5px;margin-left:8px;font-size:12px}.footnote{font-size:10px;color:var(--muted);margin-top:13px}.warning{color:var(--red)}
+        dialog{width:min(850px,calc(100vw - 34px));max-height:min(720px,calc(100vh - 46px));padding:0;border:1px solid var(--border);border-radius:13px;background:var(--surface);color:var(--text);box-shadow:0 20px 100px #0005}dialog::backdrop{background:#10152499}.dialog-head{display:flex;justify-content:space-between;align-items:center;padding:15px 19px;border-bottom:1px solid var(--border)}.dialog-head h2{font-size:16px;margin:0}.dialog-layout{display:grid;grid-template-columns:145px minmax(0,1fr);min-height:340px;max-height:580px}.settings-nav{padding:13px 9px;border-right:1px solid var(--border);background:var(--surface-2);display:flex;flex-direction:column;gap:5px}.settings-nav button{text-align:left;border-color:transparent;background:transparent;font-size:12px;padding:9px}.settings-nav button.active{background:var(--accent-soft);color:var(--accent)}.settings-body{padding:20px 22px;overflow:auto}.settings-body h3{font-size:14px;margin:0 0 9px}.settings-body p{font-size:11px;color:var(--muted);margin:0 0 15px}.setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);font-size:12px}.setting-row small{display:block;font-size:10px;color:var(--muted);margin-top:4px}.setting-row input{flex:none}.settings-body select{min-width:125px}.course-setting{display:flex;align-items:center;gap:9px;padding:10px 0;border-bottom:1px solid var(--border);font-size:12px}.course-setting span{min-width:0;overflow-wrap:anywhere}.course-setting small{font-size:10px;color:var(--muted)}.ignored-tools{display:flex;gap:7px;align-items:center;margin-bottom:10px;font-size:11px;color:var(--muted)}.ignored-tools button{margin-left:auto;font-size:11px}.ignored-row{display:flex;align-items:center;gap:9px;padding:10px 0;border-bottom:1px solid var(--border);font-size:11px}.ignored-row .ignored-label{flex:1;min-width:0;overflow-wrap:anywhere}.ignored-row button{font-size:10px;padding:4px 7px}.ignored-note{font-size:10px;color:var(--muted);margin-top:3px}.config-actions{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}.config-actions button{font-size:11px}.import-text{display:block;width:100%;height:150px;resize:vertical;font:11px/1.6 monospace;margin:10px 0}.import-summary{font-size:11px;color:var(--muted);min-height:23px}.dialog-error{font-size:11px;color:var(--red);margin-top:10px}.loading-dot{display:inline-block;width:15px;height:15px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+        @media(min-width:1600px){.shell{padding:20px 34px 30px}.task-list{height:550px}.task-due{width:135px}.task-title{font-size:14px}.focus-list{max-height:360px}.progress-list{max-height:380px}}
+        @media(max-width:1150px){.shell{padding:13px 16px 22px}.command{gap:8px}.brand{font-size:14px}.command .version{display:none}.command-actions button{font-size:11px;padding:6px 8px}.command-actions select{width:70px}.workspace{grid-template-columns:minmax(0,1.75fr) minmax(235px,1fr);gap:12px}.task{gap:7px;padding:12px}.task-due{width:102px}.task-actions{flex-direction:column;gap:2px}.task-title{font-size:12px}.course-name{max-width:180px}.kpi{padding:12px}.kpi-value{font-size:21px}}
+        @media(max-width:1000px){.workspace{grid-template-columns:minmax(0,1fr)}.side{grid-template-columns:1fr 1fr;gap:12px}.task-list{height:420px}.search-wrap{max-width:none}.brand .brand-name{display:none}.intro-side{max-width:55%}.focus-list,.progress-list{max-height:280px}}
+        @media(max-width:620px){.shell{padding:10px}.command{height:auto;min-height:54px;flex-wrap:wrap;padding-bottom:9px;gap:7px}.brand .brand-name{display:inline;font-size:13px}.search-wrap{order:3;flex-basis:100%;max-width:none}.command-actions{margin-left:auto}.command-actions select{width:67px}.command-actions #ignored-toggle{font-size:0;padding:7px}.command-actions #ignored-toggle::after{content:'已忽略';font-size:10px}.intro{align-items:flex-start;flex-direction:column}.intro h1{font-size:17px}.intro-side{text-align:left;max-width:100%}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{padding:11px}.kpi-value{font-size:22px}.side{grid-template-columns:1fr}.tabs{padding:7px 7px 0;gap:0}.tab{font-size:11px;padding:9px 7px;gap:4px}.filters{padding:10px 12px 7px}.types{padding:0 12px 10px}.task{align-items:flex-start;flex-wrap:wrap;padding:12px;gap:8px}.task>input{margin:4px 0 0;width:15px;height:15px;flex:0 0 15px}.task-main{width:calc(100% - 28px);flex-basis:calc(100% - 28px)}.task-due{width:auto;text-align:left;margin-left:24px;flex:1}.task-actions{flex-direction:row}.task-list{height:430px}.task-title{font-size:12px}.bulkbar{padding:8px 12px;flex-wrap:wrap}.bulkbar .hint{display:none}.dialog-layout{grid-template-columns:1fr;max-height:calc(100vh - 125px)}.settings-nav{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--border);padding:7px;gap:3px}.settings-nav button{white-space:nowrap;padding:7px;font-size:11px}.settings-body{padding:16px}.dialog-layout{min-height:280px}.dialog-head{padding:12px 15px}}
+        @media(prefers-reduced-motion:reduce){.shell{transition:none}.loading-dot{animation:none}}
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <div class="school" id="school">雨课堂 · 学习仪表盘</div>
-        <header class="hero"><h1><span class="greeting-mark" aria-hidden="true">☀</span><span id="greeting">学习仪表盘</span></h1><div class="hero-actions"><span class="date" id="today"></span><button id="ignored-toggle" aria-expanded="false">已忽略 (0)</button><button id="refresh" class="primary">刷新</button><button id="settings-toggle" aria-expanded="false" aria-controls="settings">设置</button></div></header>
-        <div class="toolbar"><select id="course-filter" aria-label="按课程筛选"><option value="">全部当前课程</option></select><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><span class="update" id="updated"></span></div>
-        <div class="settings" id="settings" hidden><label><input id="auto-ignore-expired" type="checkbox" checked>自动忽略过期任务</label><label><input id="auto-ignore-completed" type="checkbox" checked>自动忽略已完成任务</label><span class="settings-note">只影响本机显示，官方学习记录和进度保持不变。</span></div>
-        <div id="coverage" class="coverage"></div><div id="notices" aria-live="polite"></div><div id="ignored-panel"></div><div class="grid" id="cards"></div>
-      </main>`;
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.0</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
+        <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
+        <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
+        <div class="workspace"><section id="section-todo" class="card workbench"><div class="panel-head"><div><h2 class="panel-title"><span class="dot"></span>任务工作台</h2><div id="tasks-updated" class="panel-note">待办与课程任务已合并 · 重复任务只显示一次</div></div><button class="icon-button" data-refresh="tasks" aria-label="刷新任务" title="只刷新任务">↻</button></div><div class="tabs" role="tablist" aria-label="任务类别"><button class="tab active" data-tab="all" role="tab" aria-selected="true">待办与课程任务<span class="count" id="count-all"></span></button><button class="tab" data-tab="homework" role="tab" aria-selected="false">全部作业<span class="count" id="count-homework"></span></button><button class="tab" data-tab="exam" role="tab" aria-selected="false">全部考试<span class="count" id="count-exam"></span></button></div><div class="filters"><select id="course-filter" aria-label="按课程筛选"><option value="">全部课程</option></select><select id="state-filter" aria-label="按任务状态筛选"><option value="all">全部状态</option><option value="pending">未完成</option><option value="completed">已完成</option><option value="unknown">状态未知</option></select><button id="clear-filters" class="chip">清除筛选</button></div><div id="type-filters" class="types" aria-label="按任务类型筛选"></div><div class="bulkbar"><label><input id="select-all" type="checkbox" aria-label="选择本页任务">本页</label><span id="selection-count">未选择</span><span class="hint">Shift 连选</span><button id="ignore-selected" disabled>忽略选中</button></div><div id="list-todo" class="task-list" role="tabpanel" aria-label="合并任务列表"></div><div class="load-row"><span id="list-summary"></span><button id="load-more" hidden>加载更多 60 条</button></div></section><aside class="side"><section id="section-focus" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--red)"></span>24 小时紧急焦点 <span id="focus-count" class="count"></span></h2><div class="panel-note">仅含有明确截止时间的未完成任务</div></div></div><div id="list-focus" class="focus-list"></div></section><section id="section-progress" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--green)"></span>课程进度</h2><div id="progress-updated" class="panel-note">官方进度 · 不受任务忽略影响</div></div><button class="icon-button" data-refresh="progress" aria-label="刷新课程进度" title="只刷新官方课程进度">↻</button></div><div id="list-progress" class="progress-list"></div></section></aside></div><div class="footnote">只读查询 · 不答题、不签到、不提交、不修改官方学习记录</div>
+      </main>
+      <dialog id="settings" aria-labelledby="settings-title"><header class="dialog-head"><h2 id="settings-title">仪表盘设置</h2><button id="settings-close" aria-label="关闭设置">×</button></header><div class="dialog-layout"><nav class="settings-nav" aria-label="设置分类"><button data-setting-page="appearance" class="active">显示与主题</button><button data-setting-page="rules">忽略规则</button><button data-setting-page="courses">课程管理</button><button data-setting-page="ignored">已忽略任务</button><button data-setting-page="backup">配置备份</button></nav><div class="settings-body"><section data-settings-section="appearance"><h3>显示与主题</h3><p>主题同步应用于仪表盘和原生侧栏。课程、任务与账号数据不会上传到第三方。</p><label class="setting-row"><span>界面主题<small>跟随系统会自动响应系统深浅色变化</small></span><select id="theme-setting"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="setting-row"><span>任务显示<small>每页 60 条，使用“加载更多”展开下一页；支持 Shift 连选。</small></span></div></section><section data-settings-section="rules" hidden><h3>自动忽略</h3><p>只改变本机显示。状态未知不会被当作已完成；无截止时间不会被猜测为过期。</p><label class="setting-row"><span>自动忽略过期任务<small>根据明确截止时间或官网逾期标记判断</small></span><input id="auto-ignore-expired" type="checkbox"></label><label class="setting-row"><span>自动忽略已完成任务<small>仅在官网完成状态明确时隐藏</small></span><input id="auto-ignore-completed" type="checkbox"></label></section><section data-settings-section="courses" hidden><h3>课程管理</h3><p>取消勾选后忽略该课程并跳过读取。随时可在此恢复，不会退出课程或修改官网记录。</p><div id="course-settings"></div></section><section data-settings-section="ignored" hidden><h3>已忽略任务</h3><p>恢复只影响本机显示；任务截止或完成状态改变后，自动规则会重新判断。</p><div class="ignored-tools"><label><input id="restore-all" type="checkbox">本页</label><span id="restore-count">未选择</span><button id="restore-selected" disabled>恢复选中</button></div><div id="ignored-list"></div><button id="ignored-more" hidden style="margin-top:10px">加载更多 60 条</button></section><section data-settings-section="backup" hidden><h3>配置导入与导出</h3><p>仅备份本脚本的本机配置，不包含登录凭证、课程响应或官方学习记录。导入前先检查内容。</p><div class="config-actions"><button id="export-settings">导出 JSON</button><button id="choose-import">选择 JSON 文件</button><input id="import-file" type="file" accept="application/json,.json" hidden></div><textarea id="import-text" class="import-text" placeholder="在此粘贴 JSON 配置" aria-label="待导入的 JSON 配置"></textarea><div class="config-actions"><button id="inspect-import">检查配置</button><button id="import-settings" class="primary" disabled>确认导入</button></div><div id="import-summary" class="import-summary">尚未检查配置</div></section><div id="account-note" class="subtle" hidden>完成账号核验后，才可管理课程或导入导出配置。</div><div id="settings-error" class="dialog-error" role="alert"></div></div></div></dialog>
+    `;
     const $ = selector => root.querySelector(selector);
     const home = () => location.origin === 'https://www.yuketang.cn' && /^\/v2\/web\/index\/?$/.test(location.pathname);
+    const allCourses = () => model.availableCourses?.length ? model.availableCourses : model.courses;
+    const ignoredKeys = () => new Set([...(model.ignored || []), ...(model.autoIgnored || [])]);
+    const courseName = task => allCourses().find(course => String(course.id) === String(task.courseId))?.name || model.courses.find(course => String(course.id) === String(task.courseId))?.name || '课程名称未提供';
+    const tasksLoading = () => model.loading && (model.identityPending || model.refreshScope !== 'progress');
+    const progressLoading = () => model.loading && (model.identityPending || model.refreshScope !== 'tasks');
+    const warnings = () => [...new Set([...(model.issues || []), ...model.courses.flatMap(course => (course.warnings || []).map(warning => `${course.name}：${warning}`))])];
+    const urgent = task => task.completed === false && validDate(task.due) && task.due >= Date.now() && task.due <= Date.now() + 86400000;
+    function applyTheme() {
+        const mode = ['light', 'dark', 'system'].includes(model.theme) ? model.theme : 'system';
+        const resolved = mode === 'system' ? media.matches ? 'dark' : 'light' : mode;
+        host.dataset.theme = resolved;
+        if (app) app.dataset.yktDashboardTheme = resolved;
+        $('#theme-select').value = mode;
+        $('#theme-setting').value = mode;
+    }
+    media.addEventListener?.('change', () => { if (model.theme === 'system') applyTheme(); });
     function applyMode() {
         const visible = requestedVisible && home() && !!view && !!menu;
         host.hidden = !visible;
@@ -292,6 +344,7 @@ function createDashboardUI(actions) {
         app?.classList.toggle('ykt-dashboard-showing', visible);
         entry?.classList.toggle('active', visible);
         entry?.querySelector('button')?.setAttribute('aria-current', visible ? 'page' : 'false');
+        if (!visible && $('#settings').open) $('#settings').close();
     }
     function onNativeMenuClick(event) {
         const item = event.target.closest('li');
@@ -311,8 +364,7 @@ function createDashboardUI(actions) {
             host.hidden = true;
             return;
         }
-        app = nextApp;
-        view = nextView;
+        app = nextApp; view = nextView;
         app.classList.add('ykt-dashboard-portal-v1');
         if (host.parentElement !== view) view.appendChild(host);
         if (menu !== nextMenu) {
@@ -321,11 +373,9 @@ function createDashboardUI(actions) {
             menu.addEventListener('click', onNativeMenuClick, true);
         }
         if (!entry || entry.parentElement !== menu) {
-            entry?.remove();
-            entry = document.createElement('li');
-            entry.id = 'ykt-dashboard-native-nav-v1';
-            entry.className = 'ykt-dashboard-nav';
-            entry.innerHTML = `<button type="button" class="ykt-dashboard-native-entry" aria-controls="ykt-study-dashboard-v1"><span class="ykt-dashboard-native-icon" aria-hidden="true">▤</span><span class="ykt-dashboard-native-label">学习仪表盘</span></button>`;
+            entry?.remove(); entry = document.createElement('li');
+            entry.id = 'ykt-dashboard-native-nav-v1'; entry.className = 'ykt-dashboard-nav';
+            entry.innerHTML = '<button type="button" class="ykt-dashboard-native-entry" aria-controls="ykt-study-dashboard-v1"><span class="ykt-dashboard-native-icon" aria-hidden="true">▤</span><span class="ykt-dashboard-native-label">学习仪表盘</span></button>';
             entry.addEventListener('click', () => {
                 nativeViewRequested = false;
                 if (home()) { requestedVisible = true; applyMode(); }
@@ -335,164 +385,296 @@ function createDashboardUI(actions) {
         }
         const avatar = rail.querySelector(':scope > .top > .avatarContainer');
         if (avatar && profileName?.parentElement !== avatar) {
-            profileName?.remove();
-            profileName = document.createElement('div');
-            profileName.className = 'ykt-dashboard-profile-name';
-            avatar.appendChild(profileName);
+            profileName?.remove(); profileName = document.createElement('div');
+            profileName.className = 'ykt-dashboard-profile-name'; avatar.appendChild(profileName);
         }
-        const name = model.profile?.name || '雨课堂';
-        if (profileName && profileName.textContent !== name) profileName.textContent = name;
-        applyMode();
+        if (profileName) profileName.textContent = model.profile?.name || '雨课堂';
+        applyTheme(); applyMode();
     }
     const observer = new MutationObserver(() => {
         const nextMenu = document.querySelector('#app > .left__menu > .top > ul');
         if (!host.isConnected || !entry?.isConnected || menu !== nextMenu || host.parentElement !== view || profileName && !profileName.isConnected) syncNativeMount();
     });
     observer.observe(document.documentElement, {childList: true, subtree: true});
-    syncNativeMount();
-    const courseName = task => model.courses.find(course => String(course.id) === String(task.courseId))?.name || '课程名称未提供';
-    const issues = () => [...(model.issues || []), ...model.courses.flatMap(course => (course.warnings || []).map(warning => `${course.name}：${warning}`))];
-    const matches = task => (!selectedCourse || String(task.courseId) === selectedCourse) && (!search || `${task.title} ${courseName(task)}`.toLocaleLowerCase().includes(search));
-    const ignoredKeys = () => [...new Set([...model.ignored, ...model.autoIgnored])];
-    const deadlineHtml = task => `<span class="deadline"><span class="countdown" data-due="${Number(task.due) || 0}"></span>北京时间截止 ${esc(time(task.due))}</span>`;
-    const taskHtml = (task, sourceLabel = '') => {
-        const url = safeUrl(task.url);
-        const statusClass = task.completed === true ? 'done' : task.completed === false ? 'pending' : 'unknown';
-        return `<article class="task"><div class="task-title" title="${esc(task.title)}">${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}</div><div class="task-meta"><span class="course-name">${esc(courseName(task))}</span><span class="badge">${esc(task.typeLabel)}</span>${sourceLabel ? `<span class="badge">${esc(sourceLabel)}</span>` : ''}<span class="badge ${statusClass}">${esc(task.statusLabel || '状态未知')}</span></div><div class="task-foot">${deadlineHtml(task)}<button class="ignore" data-ignore="${esc(task.key)}" aria-label="忽略 ${esc(task.title)}" ${model.loading ? 'disabled' : ''}>忽略</button></div>${url ? `<span class="link-label">${esc(task.linkLabel || '官方详情页')} ↗</span>` : ''}</article>`;
-    };
-    function emptyHtml(kind) {
-        if (model.loading) return '<div class="empty"><span class="loading-dot"></span>正在读取官方数据…</div>';
-        if (model.fatal || issues().length) return '<div class="empty"><span class="empty-mark">· · ·</span>当前范围暂未读取到记录。<br>部分数据无法获取，请查看上方提示。</div>';
-        const message = search || selectedCourse ? '当前筛选下暂无记录' : kind === 'todo' ? '当前课程暂无待办或课程任务' : '当前课程暂无记录';
-        return `<div class="empty"><span class="empty-mark">✓</span>${message}${ignoredKeys().length ? '<span class="subtle">部分任务已被忽略，可在“已忽略”中恢复。</span>' : ''}</div>`;
+    function visibleTasks(includeType = true) {
+        const hidden = ignoredKeys(), hiddenCourses = new Set((model.ignoredCourses || []).map(String));
+        return model.tasks.filter(task => !hidden.has(task.key) && !hiddenCourses.has(String(task.courseId)) && (!selectedCourse || String(task.courseId) === selectedCourse) && (!search || `${task.title} ${courseName(task)} ${task.typeLabel}`.toLocaleLowerCase().includes(search)) && (stateFilter === 'all' || stateFilter === 'pending' && task.completed === false || stateFilter === 'completed' && task.completed === true || stateFilter === 'unknown' && task.completed !== true && task.completed !== false) && (!includeType || !selectedType || task.typeLabel === selectedType));
     }
-    function progressHtml() {
-        const courses = model.courses.filter(course => (!selectedCourse || String(course.id) === selectedCourse) && (!search || course.name.toLocaleLowerCase().includes(search)));
-        return courses.length ? courses.map(course => {
-            const progress = course.progress;
-            const valid = progress && typeof progress.percent === 'number' && Number.isFinite(progress.percent) && progress.percent >= 0 && progress.percent <= 100;
-            const url = safeUrl(course.detailUrl);
-            const title = url ? `<a class="progress-title" href="${url}" target="_blank" rel="noopener noreferrer">${esc(course.name)}</a>` : `<span class="progress-title">${esc(course.name)}</span>`;
-            const units = progress && Number.isFinite(progress.completed) && Number.isFinite(progress.total) ? `${progress.completed}/${progress.total} 个官方学习单元` : '完成单元数未提供';
-            return `<article class="progress-row"><div class="progress-top">${title}<span class="percent">${valid ? `${esc(progress.percent)}%` : '—'}</span></div>${valid ? `<progress class="meter" value="${progress.percent}" max="100" aria-label="${esc(course.name)}官方课程进度"></progress>` : course.progressLoading ? '<div class="subtle">正在读取官方课程进度…</div>' : '<div class="warning">官方课程进度暂无法读取</div>'}<div class="progress-meta"><span>${esc(units)}</span>${url ? '<span>课程主页 ↗</span>' : ''}</div></article>`;
-        }).join('') : emptyHtml('progress');
-    }
-    function renderCards() {
-        const scrolls = Object.fromEntries([...root.querySelectorAll('.list')].map(list => [list.id, list.scrollTop]));
-        const ignored = new Set(ignoredKeys()), todo = new Set(model.todoKeys);
-        const tasks = model.tasks.filter(task => !ignored.has(task.key) && matches(task));
+    function sortedTasks(tasks) {
         const now = Date.now();
-        const taskRank = task => task.completed === true ? 3 : !task.due ? 1 : task.due < now ? 2 : 0;
-        const sorted = tasks.slice().sort((a, b) => taskRank(a) - taskRank(b) || (a.completed === true && b.completed === true ? (b.due || 0) - (a.due || 0) : (a.due || Infinity) - (b.due || Infinity)) || String(a.title).localeCompare(String(b.title), 'zh-CN'));
-        const panels = [
-            ['todo', '待办与课程任务', '#528cf2', '官方待办与其他课程任务 · 按截止时间排序', sorted],
-            ['homework', '全部作业', '#efb43d', '含作业与课件（含课件练习）', sorted.filter(task => task.category === 'homework')],
-            ['exam', '全部考试', '#e66f75', '含已发布考试与测验', sorted.filter(task => task.category === 'exam')],
-            ['progress', '课程进度', '#8965c8', '雨课堂官方进度 · 不受本机忽略影响', null]
-        ];
-        $('#cards').innerHTML = panels.map(([key, title, color, subtitle, items]) => `<section id="section-${key}" class="card ${key === 'progress' ? 'progress-card' : ''}" style="--accent:${color}"><header class="card-head"><div><h2><span class="dot"></span>${title}${items ? `<span class="count">${items.length}</span>` : ''}</h2><div class="card-sub">${subtitle}</div></div><button class="refresh-card" data-refresh title="刷新官方数据" aria-label="刷新${title}" ${model.loading ? 'disabled' : ''}>↻</button></header><div id="list-${key}" class="list">${items ? items.length ? items.map(task => taskHtml(task, key === 'todo' ? todo.has(task.key) ? '官方待办' : '课程任务' : '')).join('') : emptyHtml(key) : progressHtml()}</div></section>`).join('');
-        for (const list of root.querySelectorAll('.list')) list.scrollTop = scrolls[list.id] || 0;
-        renderIgnored();
-        updateCountdowns();
-        updateRefreshControls();
+        const rank = task => task.completed === true ? 3 : !validDate(task.due) ? 1 : task.due < now ? 2 : 0;
+        return tasks.slice().sort((a, b) => rank(a) - rank(b) || (a.completed === true && b.completed === true ? (b.due || 0) - (a.due || 0) : (a.due || Infinity) - (b.due || Infinity)) || String(a.title).localeCompare(String(b.title), 'zh-CN'));
     }
-    function renderIgnored() {
-        const panel = $('#ignored-panel');
-        if (!showIgnored) { panel.innerHTML = ''; return; }
-        const allIgnored = ignoredKeys(), tasks = model.tasks.filter(task => allIgnored.includes(task.key));
-        const knownKeys = new Set(tasks.map(task => task.key));
-        const rows = tasks.map(task => `<div class="ignored-row"><span>${esc(task.title)}<br><span class="subtle">${esc(courseName(task))} · ${model.ignored.includes(task.key) ? '手动忽略' : `自动忽略：${esc(model.autoIgnoreReasons[task.key] || '匹配规则')}`}</span></span><button data-restore="${esc(task.key)}" ${model.loading ? 'disabled' : ''}>恢复</button></div>`);
-        for (const key of model.ignored.filter(key => !knownKeys.has(key))) rows.push(`<div class="ignored-row"><span class="subtle">当前未读取到的已忽略任务</span><button data-restore="${esc(key)}" ${model.loading ? 'disabled' : ''}>恢复</button></div>`);
-        panel.innerHTML = `<section class="ignored-panel"><div class="ignored-head">已忽略 ${allIgnored.length} 项 · 手动 ${model.ignored.length} · 自动 ${model.autoIgnored.length}<div class="subtle">恢复仅影响本机显示；任务截止或完成状态改变后会重新应用规则。</div></div><div class="ignored-list">${rows.length ? rows.join('') : '<div class="empty">暂无已忽略任务</div>'}</div></section>`;
+    function emptyHtml(message, loading = false) {
+        return `<div class="empty">${loading ? '<span class="loading-dot" aria-hidden="true"></span>' : '<span class="empty-mark" aria-hidden="true">◇</span>'}<span>${esc(message)}</span></div>`;
     }
-    function updateCountdowns() {
-        for (const node of root.querySelectorAll('[data-due]')) {
-            const due = Number(node.dataset.due);
-            if (!due) { node.textContent = '未提供截止时间'; continue; }
-            const remaining = due - Date.now(), minutes = Math.floor(Math.abs(remaining) / 60000);
-            const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60), mins = minutes % 60;
-            node.textContent = `${remaining < 0 ? '截止已过' : '剩余'} ${days ? `${days}天 ` : ''}${hours}小时 ${mins}分钟`;
-            node.classList.toggle('expired', remaining < 0);
-            node.title = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full', timeStyle: 'short', hour12: false}).format(due);
+    function renderNotices() {
+        const problems = warnings();
+        $('#notices').innerHTML = `${actionError ? `<div class="notice error" role="alert"><button id="dismiss-error" aria-label="关闭操作错误">×</button>${esc(actionError)}</div>` : ''}${model.fatal ? `<div class="notice error" role="alert">${esc(model.fatal)}</div>` : ''}${problems.length ? `<details class="notice" open><summary>部分数据需要注意 (${problems.length})</summary><ul>${problems.map(value => `<li>${esc(value)}</li>`).join('')}</ul></details>` : ''}`;
+        $('#settings-error').textContent = actionError;
+    }
+    function renderFilters() {
+        const hiddenCourses = new Set((model.ignoredCourses || []).map(String));
+        const courses = allCourses().filter(course => !hiddenCourses.has(String(course.id)));
+        if (!model.loading && selectedCourse && !courses.some(course => String(course.id) === selectedCourse)) selectedCourse = '';
+        const signature = JSON.stringify([courses.map(course => [String(course.id), course.name]), selectedCourse, model.loading]);
+        if (signature !== courseSignature) {
+            $('#course-filter').innerHTML = `<option value="">全部课程 (${courses.length})</option>${courses.map(course => `<option value="${esc(course.id)}">${esc(course.name)}</option>`).join('')}${selectedCourse && !courses.some(course => String(course.id) === selectedCourse) ? `<option value="${esc(selectedCourse)}">当前课程（读取中）</option>` : ''}`;
+            $('#course-filter').value = selectedCourse; courseSignature = signature;
+        }
+        $('#state-filter').value = stateFilter;
+        const types = [...new Set(visibleTasks(false).filter(task => tab === 'all' || task.category === tab).map(task => task.typeLabel).filter(Boolean))];
+        if (!model.loading && selectedType && !types.includes(selectedType)) selectedType = '';
+        const nextTypes = JSON.stringify([types, selectedType]);
+        if (typeSignature !== nextTypes) {
+            $('#type-filters').innerHTML = `<button class="chip ${!selectedType ? 'active' : ''}" data-type="" aria-pressed="${!selectedType}">全部类型</button>${types.map(type => `<button class="chip ${selectedType === type ? 'active' : ''}" data-type="${esc(type)}" aria-pressed="${selectedType === type}">${esc(type)}</button>`).join('')}`;
+            typeSignature = nextTypes;
         }
     }
-    let cooldownTimer;
+    function taskHtml(task) {
+        const link = safeUrl(task.url), isTodo = model.todoKeys.includes(task.key);
+        const state = task.completed === true ? 'done' : task.completed === false ? 'pending' : 'unknown';
+        const lastRead = model.courses.find(course => String(course.id) === String(task.courseId))?.tasksUpdatedAt || model.tasksUpdatedAt;
+        return `<article class="task" data-task-key="${esc(task.key)}"><input type="checkbox" data-task-select="${esc(task.key)}" aria-label="选择 ${esc(task.title)}" ${selected.has(task.key) ? 'checked' : ''} ${model.loading ? 'disabled' : ''}><div class="task-main"><div class="task-title" title="${esc(task.title)}">${link ? `<a href="${link}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}</div><div class="task-meta"><span class="course-name" title="${esc(courseName(task))}">${esc(courseName(task))}</span><span class="badge">${esc(task.typeLabel)}</span><span class="badge ${state}">${esc(task.statusLabel || '状态未知')}</span><span class="badge">${isTodo ? '官方待办' : '课程任务'}</span>${task.stale ? `<span class="badge stale">上次数据${validDate(lastRead) ? ` · ${esc(time(lastRead))}` : ''}</span>` : ''}</div></div><div class="task-due"><span class="countdown" data-due="${validDate(task.due) ? task.due : 0}"></span><span>${validDate(task.due) ? `${esc(time(task.due))} 截止` : '官网未提供截止时间'}</span></div><div class="task-actions">${link ? `<a href="${link}" target="_blank" rel="noopener noreferrer">${esc(task.linkLabel || '官方详情')} ↗</a>` : '<span class="subtle">无可靠详情入口</span>'}<button class="ignore" data-ignore="${esc(task.key)}" ${model.loading ? 'disabled' : ''}>忽略</button></div></article>`;
+    }
+    function currentRows() {
+        return sortedTasks(visibleTasks()).filter(task => tab === 'all' || task.category === tab).slice(0, limit);
+    }
+    function renderMain(resetScroll = false) {
+        renderFilters();
+        const base = visibleTasks(), sorted = sortedTasks(base);
+        const counts = {all: base.length, homework: base.filter(task => task.category === 'homework').length, exam: base.filter(task => task.category === 'exam').length};
+        const focus = sorted.filter(urgent);
+        const partial = tasksLoading() || !!model.fatal || model.courses.some(course => course.tasksStatus === 'error' || course.tasksStatus === 'stale');
+        for (const [selector, count] of [['#kpi-tasks', counts.all], ['#kpi-homework', counts.homework], ['#kpi-exams', counts.exam], ['#kpi-urgent', focus.length]]) {
+            const node = $(selector);
+            node.textContent = partial ? count ? `已读 ${count}` : tasksLoading() ? '读取中' : '不可用' : String(count);
+            node.classList.toggle('partial', partial);
+        }
+        for (const button of root.querySelectorAll('[data-tab]')) {
+            const active = button.dataset.tab === tab;
+            button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1;
+        }
+        for (const key of ['all', 'homework', 'exam']) $(`#count-${key}`).textContent = tasksLoading() && !counts[key] ? '…' : String(counts[key]);
+        const filtered = sorted.filter(task => tab === 'all' || task.category === tab), rows = filtered.slice(0, limit);
+        const visibleKeys = new Set(rows.map(task => task.key));
+        for (const key of selected) if (!visibleKeys.has(key)) selected.delete(key);
+        const list = $('#list-todo'), scroll = resetScroll ? 0 : list.scrollTop;
+        list.innerHTML = rows.length ? rows.map(taskHtml).join('') : emptyHtml(tasksLoading() ? '正在读取官方任务数据…' : model.fatal || warnings().length ? '当前未取得可展示记录，请查看上方提示。' : ignoredKeys().size || (model.ignoredCourses || []).length ? '当前筛选下暂无任务；部分任务或课程已被忽略。' : '当前筛选下暂无任务。', tasksLoading());
+        list.scrollTop = scroll;
+        $('#selection-count').textContent = selected.size ? `已选 ${selected.size} 项` : '未选择';
+        $('#select-all').checked = rows.length > 0 && selected.size === rows.length;
+        $('#select-all').indeterminate = selected.size > 0 && selected.size < rows.length;
+        $('#select-all').disabled = model.loading || !rows.length;
+        $('#ignore-selected').disabled = model.loading || !selected.size;
+        $('#list-summary').textContent = `显示 ${rows.length} / ${filtered.length} 项${tasksLoading() ? ' · 读取中' : ''}`;
+        $('#load-more').hidden = rows.length >= filtered.length;
+        $('#focus-count').textContent = tasksLoading() && !focus.length ? '…' : String(focus.length);
+        $('#list-focus').innerHTML = focus.length ? focus.slice(0, 6).map(task => {
+            const link = safeUrl(task.url);
+            return `<article class="focus-item"><div class="focus-title">${link ? `<a href="${link}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a>` : esc(task.title)}${task.stale ? ' <span class="badge stale">上次数据</span>' : ''}</div><div class="focus-meta"><span>${esc(courseName(task))}</span><span class="countdown" data-due="${task.due}"></span></div></article>`;
+        }).join('') + (focus.length > 6 ? `<div class="panel-note" style="padding:9px 16px">另有 ${focus.length - 6} 项，可在任务工作台查看。</div>` : '') : emptyHtml(tasksLoading() ? '正在读取截止信息…' : '没有已确认的 24 小时内截止任务。', tasksLoading());
+        renderProgress(); updateCountdowns(); updateRefreshControls();
+    }
+    function renderProgress() {
+        const hidden = new Set((model.ignoredCourses || []).map(String));
+        const courses = model.courses.filter(course => !hidden.has(String(course.id)) && (!selectedCourse || String(course.id) === selectedCourse) && (!search || course.name.toLocaleLowerCase().includes(search) || model.tasks.some(task => String(task.courseId) === String(course.id) && String(task.title).toLocaleLowerCase().includes(search))));
+        $('#list-progress').innerHTML = courses.length ? courses.map(course => {
+            const value = course.progress, status = course.progressStatus;
+            const valid = value && typeof value.percent === 'number' && Number.isFinite(value.percent) && value.percent >= 0 && value.percent <= 100;
+            const reading = status === 'loading' || course.progressLoading;
+            const stale = valid && (course.progressStale || ['stale', 'error'].includes(status) || reading);
+            const link = safeUrl(course.detailUrl), title = link ? `<a class="progress-title" href="${link}" target="_blank" rel="noopener noreferrer">${esc(course.name)}</a>` : `<span class="progress-title">${esc(course.name)}</span>`;
+            const units = value && Number.isFinite(value.completed) && Number.isFinite(value.total) ? `${value.completed}/${value.total} 个官方学习单元` : '完成单元数未提供';
+            const text = reading ? '正在读取官方课程进度…' : status === 'not-loaded' ? '尚未读取课程进度' : status === 'error' ? '官方课程进度读取失败' : '官方课程进度暂不可用';
+            const updated = course.progressUpdatedAt || model.progressUpdatedAt;
+            return `<article class="progress-row"><div class="progress-top">${title}<span class="percent">${valid ? `${esc(value.percent)}%` : '—'}</span></div>${valid ? `<progress class="meter" value="${value.percent}" max="100" aria-label="${esc(course.name)}官方课程进度"></progress>` : `<div class="progress-state ${status === 'error' ? 'error' : ''}" ${reading ? 'aria-busy="true"' : ''}>${esc(text)}</div>`}<div class="progress-meta"><span>${esc(units)}</span>${stale ? `<span class="badge stale">上次数据${validDate(updated) ? ` · ${esc(time(updated))}` : ''}${reading ? ' · 更新中' : ''}</span>` : valid && validDate(updated) ? `<span>${esc(time(updated))}</span>` : ''}</div></article>`;
+        }).join('') : emptyHtml(progressLoading() ? '正在读取官方课程进度…' : (model.ignoredCourses || []).length ? '当前范围没有可展示课程，可在设置中恢复已忽略课程。' : '当前筛选下没有可展示课程。', progressLoading());
+    }
+    function ignoredRows() {
+        const hidden = ignoredKeys(), rows = model.tasks.filter(task => hidden.has(task.key)).map(task => ({key: task.key, title: task.title, note: `${courseName(task)} · ${model.ignored.includes(task.key) ? '手动忽略' : `自动忽略：${model.autoIgnoreReasons?.[task.key] || '匹配规则'}`}`}));
+        const known = new Set(rows.map(row => row.key));
+        for (const key of model.ignored) if (!known.has(key)) rows.push({key, title: '当前未取得详情的已忽略任务', note: '手动忽略记录仍保留'});
+        return rows;
+    }
+    function renderSettings() {
+        for (const button of root.querySelectorAll('[data-setting-page]')) button.classList.toggle('active', button.dataset.settingPage === settingsPage);
+        for (const section of root.querySelectorAll('[data-settings-section]')) section.hidden = section.dataset.settingsSection !== settingsPage;
+        $('#auto-ignore-expired').checked = model.autoIgnoreExpired;
+        $('#auto-ignore-completed').checked = model.autoIgnoreCompleted;
+        for (const control of root.querySelectorAll('#settings input, #settings select, #settings textarea')) control.disabled = model.loading;
+        const locked = model.loading || !model.accountVerified;
+        $('#account-note').hidden = model.accountVerified;
+        const hiddenCourses = new Set((model.ignoredCourses || []).map(String));
+        $('#course-settings').innerHTML = allCourses().length ? allCourses().map(course => `<label class="course-setting"><input type="checkbox" data-course-visible="${esc(course.id)}" ${hiddenCourses.has(String(course.id)) ? '' : 'checked'} ${locked ? 'disabled' : ''}><span>${esc(course.name)}<small> · ${hiddenCourses.has(String(course.id)) ? '已忽略，可恢复' : '正常显示'}</small></span></label>`).join('') : '<div class="subtle">尚未取得课程列表。</div>';
+        const rows = ignoredRows().slice(0, ignoredLimit), keys = new Set(rows.map(row => row.key));
+        for (const key of selectedIgnored) if (!keys.has(key)) selectedIgnored.delete(key);
+        $('#ignored-list').innerHTML = rows.length ? rows.map(row => `<div class="ignored-row"><input type="checkbox" data-restore-select="${esc(row.key)}" aria-label="选择恢复 ${esc(row.title)}" ${selectedIgnored.has(row.key) ? 'checked' : ''} ${model.loading ? 'disabled' : ''}><div class="ignored-label">${esc(row.title)}<div class="ignored-note">${esc(row.note)}</div></div><button data-restore="${esc(row.key)}" ${model.loading ? 'disabled' : ''}>恢复</button></div>`).join('') : '<div class="subtle">当前没有可恢复的已忽略任务。</div>';
+        $('#restore-count').textContent = selectedIgnored.size ? `已选 ${selectedIgnored.size} 项` : '未选择';
+        $('#restore-all').checked = rows.length > 0 && selectedIgnored.size === rows.length;
+        $('#restore-all').indeterminate = selectedIgnored.size > 0 && selectedIgnored.size < rows.length;
+        $('#restore-all').disabled = model.loading || !rows.length;
+        $('#restore-selected').disabled = model.loading || !selectedIgnored.size;
+        $('#ignored-more').hidden = ignoredLimit >= ignoredRows().length;
+        $('#ignored-more').disabled = model.loading;
+        $('#export-settings').disabled = locked;
+        $('#choose-import').disabled = locked;
+        $('#inspect-import').disabled = locked || !$('#import-text').value.trim();
+        $('#import-settings').disabled = locked || !importReport;
+        $('#import-file').disabled = locked;
+    }
+    function updateCountdowns() {
+        const now = Date.now();
+        for (const node of root.querySelectorAll('[data-due]')) {
+            const due = Number(node.dataset.due);
+            if (!validDate(due)) { node.textContent = '无明确截止时间'; continue; }
+            const remaining = due - now, minutes = Math.floor(Math.abs(remaining) / 60000);
+            const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60), mins = minutes % 60;
+            node.textContent = `${remaining < 0 ? '已过期' : '剩余'} ${days ? `${days}天 ` : ''}${hours}时 ${mins}分`;
+            node.classList.toggle('expired', remaining < 0);
+            node.title = `${fullFormat.format(due)}（北京时间）`;
+        }
+    }
     function updateRefreshControls() {
         clearTimeout(cooldownTimer);
-        const remaining = Math.max(0, (model.refreshAvailableAt || 0) - Date.now());
-        const blocked = model.loading || remaining > 0;
-        $('#refresh').disabled = blocked;
-        $('#refresh').setAttribute('aria-busy', String(model.loading));
+        const remaining = Math.max(0, (model.refreshAvailableAt || 0) - Date.now()), blocked = model.loading || remaining > 0;
         const tasksReady = model.taskCoursesTotal > 0 && model.taskCoursesLoaded === model.taskCoursesTotal;
-        $('#refresh').textContent = model.loading ? tasksReady ? '任务已更新' : '正在读取…' : remaining > 0 ? `${Math.ceil(remaining / 1000)}秒后刷新` : '刷新';
+        $('#refresh').textContent = model.loading ? tasksReady && model.refreshScope === 'all' ? '任务已更新' : '正在读取…' : remaining ? `${Math.ceil(remaining / 1000)}秒后刷新` : '刷新';
+        $('#refresh').setAttribute('aria-busy', String(model.loading));
         for (const button of root.querySelectorAll('[data-refresh]')) button.disabled = blocked;
+        $('#theme-select').disabled = model.loading;
         if (!model.loading && remaining > 0) cooldownTimer = setTimeout(updateRefreshControls, Math.min(remaining, 1000));
     }
     function render(next) {
         model = {...model, ...next};
-        if (!model.courses.some(course => String(course.id) === selectedCourse)) selectedCourse = '';
-        $('#course-filter').innerHTML = `<option value="">全部当前课程 (${model.courses.length})</option>${model.courses.map(course => `<option value="${esc(course.id)}">${esc(course.name)}</option>`).join('')}`;
-        $('#course-filter').value = selectedCourse;
-        $('#ignored-toggle').textContent = `已忽略 (${ignoredKeys().length})`;
-        $('#auto-ignore-expired').checked = model.autoIgnoreExpired;
-        $('#auto-ignore-completed').checked = model.autoIgnoreCompleted;
-        $('#auto-ignore-expired').disabled = model.loading;
-        $('#auto-ignore-completed').disabled = model.loading;
-        $('#ignored-toggle').setAttribute('aria-expanded', String(showIgnored));
-        const hour = Number(new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', hour: 'numeric', hour12: false}).formatToParts(new Date()).find(part => part.type === 'hour')?.value || 0) % 24;
+        applyTheme();
+        const hour = Number(hourFormat.formatToParts(new Date()).find(part => part.type === 'hour')?.value || 0) % 24;
         const greeting = hour < 6 ? '凌晨好' : hour < 12 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
-        $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : greeting;
-        $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习仪表盘` : '雨课堂 · 学习仪表盘';
-        $('#today').textContent = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', dateStyle: 'full'}).format(new Date());
-        $('#updated').textContent = model.loading ? model.taskCoursesTotal > 0 && model.taskCoursesLoaded === model.taskCoursesTotal ? '任务已更新，课程进度继续读取中…' : '正在读取官方数据' : model.updatedAt ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
+        $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
+        $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
+        $('#today').textContent = dateFormat.format(new Date());
+        $('#version').textContent = `v${model.version || '2.0.0'}`;
+        $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
+        $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
+        $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';
         $('#coverage').textContent = model.coverage || '当前范围：我听的课 · 不含归档课程';
-        const warnings = issues();
-        $('#notices').innerHTML = `${model.fatal ? `<div class="notice error" role="alert">${esc(model.fatal)}</div>` : ''}${warnings.length ? `<details class="notice" open><summary>部分数据暂不可用 (${warnings.length})</summary><ul>${warnings.map(warning => `<li>${esc(warning)}</li>`).join('')}</ul></details>` : ''}`;
-        renderCards();
-        syncNativeMount();
+        $('#ignored-toggle').textContent = `已忽略 (${ignoredKeys().size})`;
+        renderNotices(); renderMain(); if ($('#settings').open) renderSettings(); syncNativeMount();
     }
-    const reportActionError = error => {
-        const notice = document.createElement('div');
-        notice.className = 'notice error';
-        notice.setAttribute('role', 'alert');
-        notice.textContent = `操作未完成：${error?.message || String(error)}`;
-        $('#notices').appendChild(notice);
-    };
-    const run = action => { try { Promise.resolve(action()).catch(reportActionError); } catch (error) { reportActionError(error); } };
+    function reportError(error) {
+        actionError = `操作未完成：${error?.message || String(error)}`;
+        renderNotices();
+    }
+    const run = action => { actionError = ''; renderNotices(); try { return Promise.resolve(action()).catch(reportError); } catch (error) { reportError(error); return Promise.resolve(); } };
+    function resetSelection() { selected.clear(); lastSelected = null; limit = 60; }
+    function showSettings(page = 'appearance') {
+        settingsPage = page; renderSettings();
+        if (!$('#settings').open) $('#settings').showModal();
+    }
+    function selectRange(keys, set, key, checked, shift, previous) {
+        const index = keys.indexOf(key), anchor = keys.indexOf(previous);
+        if (index < 0) return key;
+        const range = shift && anchor >= 0 ? keys.slice(Math.min(anchor, index), Math.max(anchor, index) + 1) : [key];
+        for (const item of range) checked ? set.add(item) : set.delete(item);
+        return key;
+    }
     root.addEventListener('click', event => {
-        const button = event.target.closest('button');
-        if (!button) return;
-        if (button.id === 'refresh' || button.hasAttribute('data-refresh')) run(actions.refresh);
+        const target = event.target;
+        if (target.matches('[data-task-select]') && !model.loading) {
+            lastSelected = selectRange(currentRows().map(task => task.key), selected, target.dataset.taskSelect, target.checked, event.shiftKey, lastSelected); renderMain(); return;
+        }
+        if (target.matches('[data-restore-select]') && !model.loading) {
+            lastRestored = selectRange(ignoredRows().slice(0, ignoredLimit).map(row => row.key), selectedIgnored, target.dataset.restoreSelect, target.checked, event.shiftKey, lastRestored); renderSettings(); return;
+        }
+        const button = target.closest('button');
+        if (!button || button.disabled) return;
+        if (button.hasAttribute('data-refresh')) run(() => actions.refresh(button.dataset.refresh));
         else if (button.hasAttribute('data-ignore')) run(() => actions.ignore(button.dataset.ignore));
         else if (button.hasAttribute('data-restore')) run(() => actions.restore(button.dataset.restore));
-        else if (button.id === 'ignored-toggle') { showIgnored = !showIgnored; button.setAttribute('aria-expanded', String(showIgnored)); renderIgnored(); }
-        else if (button.id === 'settings-toggle') { showSettings = !showSettings; button.setAttribute('aria-expanded', String(showSettings)); $('#settings').hidden = !showSettings; }
+        else if (button.dataset.tab) { tab = button.dataset.tab; resetSelection(); renderMain(true); }
+        else if (button.hasAttribute('data-type')) { selectedType = button.dataset.type; resetSelection(); renderMain(true); }
+        else if (button.dataset.settingPage) { settingsPage = button.dataset.settingPage; renderSettings(); }
+        else if (button.id === 'settings-toggle') showSettings();
+        else if (button.id === 'ignored-toggle') showSettings('ignored');
+        else if (button.id === 'settings-close') $('#settings').close();
+        else if (button.id === 'dismiss-error') { actionError = ''; renderNotices(); }
+        else if (button.id === 'load-more') { limit += 60; renderMain(); }
+        else if (button.id === 'ignored-more') { ignoredLimit += 60; renderSettings(); }
+        else if (button.id === 'clear-filters') { selectedCourse = search = selectedType = ''; stateFilter = 'all'; $('#search').value = ''; resetSelection(); renderMain(true); }
+        else if (button.id === 'ignore-selected') run(() => actions.ignoreMany([...selected]));
+        else if (button.id === 'restore-selected') run(() => actions.restoreMany([...selectedIgnored]));
+        else if (button.id === 'choose-import') $('#import-file').click();
+        else if (button.id === 'export-settings') run(async () => {
+            const result = await actions.exportSettings();
+            if (!result || !result.data || typeof result.data !== 'object') throw new Error('没有可导出的配置');
+            const url = URL.createObjectURL(new Blob([JSON.stringify(result.data, null, 2)], {type: 'application/json;charset=utf-8'}));
+            const anchor = document.createElement('a');
+            anchor.href = url; anchor.download = String(result.fileName || 'yuketang-settings.json').replace(/[\\/:*?"<>|]/g, '_');
+            root.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+        else if (button.id === 'inspect-import') run(async () => {
+            importReport = await actions.inspectImport($('#import-text').value);
+            if (!importReport || typeof importReport !== 'object') throw new Error('配置检查未返回有效结果');
+            $('#import-summary').textContent = `已检查：手动忽略 ${importReport.manualCount || 0} 项，恢复例外 ${importReport.restoredCount || 0} 项，忽略课程 ${importReport.courseCount || 0} 门，主题 ${importReport.theme || 'system'}。`;
+            renderSettings();
+        });
+        else if (button.id === 'import-settings' && importReport && model.accountVerified && !model.loading) {
+            if (window.confirm('确定用已检查的 JSON 覆盖本账号的仪表盘配置吗？官网学习记录不会改变。')) run(async () => { const saved = await actions.importSettings($('#import-text').value); if (saved === false) throw new Error('配置未完整导入，请核对设置及上方提示'); importReport = null; $('#import-summary').textContent = '配置已导入。'; renderSettings(); });
+        }
     });
-    $('#course-filter').addEventListener('change', event => { selectedCourse = event.target.value; renderCards(); });
-    $('#search').addEventListener('input', event => { search = event.target.value.trim().toLocaleLowerCase(); renderCards(); });
+    $('#select-all').addEventListener('change', event => {
+        if (model.loading) return;
+        for (const task of currentRows()) event.target.checked ? selected.add(task.key) : selected.delete(task.key);
+        lastSelected = null; renderMain();
+    });
+    $('#restore-all').addEventListener('change', event => {
+        if (model.loading) return;
+        for (const row of ignoredRows().slice(0, ignoredLimit)) event.target.checked ? selectedIgnored.add(row.key) : selectedIgnored.delete(row.key);
+        lastRestored = null; renderSettings();
+    });
+    $('#course-filter').addEventListener('change', event => { selectedCourse = event.target.value; resetSelection(); renderMain(true); });
+    $('#state-filter').addEventListener('change', event => { stateFilter = event.target.value; resetSelection(); renderMain(true); });
+    $('#search').addEventListener('input', event => { search = event.target.value.trim().toLocaleLowerCase(); resetSelection(); renderMain(true); });
+    for (const selector of ['#theme-select', '#theme-setting']) $(selector).addEventListener('change', event => run(() => actions.setTheme(event.target.value)));
     $('#auto-ignore-expired').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreExpired', event.target.checked)));
     $('#auto-ignore-completed').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreCompleted', event.target.checked)));
-    setInterval(() => { if (!host.hidden) updateCountdowns(); }, 30000);
+    root.addEventListener('change', event => { if (event.target.matches('[data-course-visible]')) run(() => actions.setCourseIgnored(event.target.dataset.courseVisible, !event.target.checked)); });
+    $('#import-text').addEventListener('input', () => { importReport = null; $('#import-summary').textContent = '内容已修改，请重新检查。'; renderSettings(); });
+    $('#import-file').addEventListener('change', event => run(async () => {
+        const file = event.target.files?.[0]; if (!file) return;
+        if (file.size > 1024 * 1024) throw new Error('配置文件超过 1 MB，请检查文件是否正确');
+        $('#import-text').value = await file.text(); importReport = null; $('#import-summary').textContent = '文件已读取，请检查配置。'; renderSettings();
+    }));
+    $('#settings').addEventListener('cancel', event => { event.preventDefault(); $('#settings').close(); });
+    root.addEventListener('keydown', event => {
+        const button = event.target.closest?.('[data-tab]');
+        if (!button || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        const tabs = [...root.querySelectorAll('[data-tab]')], index = tabs.indexOf(button);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        event.preventDefault(); tabs[next].click(); root.querySelectorAll('[data-tab]')[next].focus();
+    });
+    document.addEventListener('keydown', event => {
+        if (!host.hidden && !$('#settings').open && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') { event.preventDefault(); $('#search').focus(); $('#search').select(); }
+    });
+    setInterval(() => { if (!host.hidden) renderMain(); }, 30000);
     render(model);
-    return {
-        render,
-        setVisible(visible, fromRoute = false) {
-            if (visible && fromRoute && nativeViewRequested) { requestedVisible = false; applyMode(); return; }
-            requestedVisible = !!visible;
-            if (visible) nativeViewRequested = false;
-            syncNativeMount();
-        }
-    };
+    return {render, setVisible(visible, fromRoute = false) {
+        if (visible && fromRoute && nativeViewRequested) { requestedVisible = false; applyMode(); return; }
+        requestedVisible = !!visible;
+        if (visible) nativeViewRequested = false;
+        syncNativeMount();
+    }};
 }
 
+
   if (document.getElementById('ykt-study-dashboard-v1')) return;
-  const model = {loading: false, fatal: '', profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, updatedAt: null, coverage: '', issues: []};
+  const model = {loading: false, fatal: '', accountVerified: false, theme: 'system', profile: {name: '', university: ''}, courses: [], availableCourses: [], ignoredCourses: [], tasks: [], todoKeys: [], ignored: [], autoIgnored: [], autoIgnoreReasons: {}, autoIgnoreExpired: true, autoIgnoreCompleted: true, tasksUpdatedAt: null, progressUpdatedAt: null, updatedAt: null, refreshScope: 'all', coverage: '', issues: []};
   let accountKey = null, preferenceKey = null, statePrefix = null, preferences = parsePreferences(null), refreshStarted = 0, initialized = false, lastHome = false;
   const storageListeners = [];
   const courseInfoCache = new Map();
   let cachedAccount = null;
   const home = () => location.origin === ORIGIN && /^\/v2\/web\/index\/?$/.test(location.pathname);
-  const ui = createDashboardUI({refresh, ignore: key => saveIgnore(key, true), restore: key => saveIgnore(key, false), setAutoIgnore, openOriginal: () => {}});
+  const ui = createDashboardUI({refresh, ignore: key => saveIgnore(key, true), restore: key => saveIgnore(key, false), ignoreMany: keys => saveMany(keys, true), restoreMany: keys => saveMany(keys, false), setAutoIgnore, setTheme, setCourseIgnored, exportSettings, inspectImport, importSettings});
   ui.setVisible(false);
   function updateAutomaticIgnores() {
     const next = automaticIgnores(model.tasks, model.ignored, preferences, Date.now());
@@ -514,8 +696,15 @@ function createDashboardUI(actions) {
       const saved = GM_getValue(`${statePrefix}${rule}`, undefined);
       if (typeof saved === 'boolean') next[rule] = saved;
     }
-    const taskPrefix = `${statePrefix}task:`;
+    const theme = GM_getValue(`${statePrefix}theme`, 'system');
+    const ignoredCourses = new Set();
+    const taskPrefix = `${statePrefix}task:`, coursePrefix = `${statePrefix}course:`;
     for (const key of GM_listValues()) {
+      if (key.startsWith(coursePrefix)) {
+        const courseId = key.slice(coursePrefix.length);
+        if (/^[1-9]\d*$/.test(courseId) && GM_getValue(key, false) === true) ignoredCourses.add(courseId);
+        continue;
+      }
       if (!key.startsWith(taskPrefix)) continue;
       const taskKey = key.slice(taskPrefix.length);
       if (!/^\d+:\d+$/.test(taskKey)) continue;
@@ -526,6 +715,8 @@ function createDashboardUI(actions) {
       else delete next.restored[taskKey];
     }
     model.ignored = [...ignored];
+    model.ignoredCourses = [...ignoredCourses];
+    model.theme = ['system', 'light', 'dark'].includes(theme) ? theme : 'system';
     preferences = next;
   }
   function bindStorage() {
@@ -539,43 +730,118 @@ function createDashboardUI(actions) {
     }
     readStorageState();
   }
-  function saveState(suffix, value) {
-    if (statePrefix) {
-      try {
-        // Separate records prevent different tasks or switches from overwriting each other.
-        GM_setValue(`${statePrefix}${suffix}`, value);
-        GM_setValue(`${statePrefix}changed`, `${Date.now()}:${Math.random()}`);
-      } catch { model.issues.push('设置保存或同步失败，请刷新后核对'); }
+  function writeRecords(records) {
+    if (!statePrefix) return true;
+    try {
+      // Separate records prevent different tasks or switches from overwriting each other.
+      for (const [suffix, value] of records) GM_setValue(`${statePrefix}${suffix}`, value);
+      GM_setValue(`${statePrefix}changed`, `${Date.now()}:${Math.random()}`);
+      return true;
+    } catch {
+      try { readStorageState(); } catch { /* Keep the visible warning if storage cannot be read either. */ }
+      model.issues.push('部分设置可能未保存，请核对；可重新导入备份恢复');
+      return false;
     }
   }
+  function saveState(suffix, value) { return writeRecords([[suffix, value]]); }
+  function latestSettings() {
+    try { if (statePrefix) readStorageState(); return true; }
+    catch { model.issues.push('无法读取最新设置，本次操作未保存'); paint(); return false; }
+  }
   function setAutoIgnore(rule, enabled) {
-    if (model.loading || !['autoIgnoreExpired','autoIgnoreCompleted'].includes(rule) || typeof enabled !== 'boolean') return;
-    try { if (statePrefix) readStorageState(); }
-    catch { model.issues.push('无法读取最新设置，本次操作未保存'); paint(); return; }
+    if (model.loading || !['autoIgnoreExpired', 'autoIgnoreCompleted'].includes(rule) || typeof enabled !== 'boolean' || !latestSettings()) return false;
     preferences[rule] = enabled;
-    saveState(rule, enabled);
+    const saved = saveState(rule, enabled);
     paint();
+    return saved;
   }
-  async function saveIgnore(key, ignored) {
-    if (model.loading) return;
-    const task = model.tasks.find(task => task.key === key);
-    if (ignored && !task || !ignored && !model.ignored.includes(key) && !model.autoIgnored.includes(key)) return;
-    let keys;
-    try {
-      if (statePrefix) readStorageState();
-      keys = new Set(model.ignored);
-    } catch { model.issues.push('无法读取最新忽略设置，本次操作未保存'); paint(); return; }
-    ignored ? keys.add(key) : keys.delete(key);
-    const next = [...keys];
-    model.ignored = next;
-    if (!ignored && task && autoIgnoreReasons(task, preferences, Date.now()).length) preferences.restored[key] = taskFingerprint(task);
-    else delete preferences.restored[key];
-    saveState(`task:${key}`, {manual: ignored, restored: preferences.restored[key] || null});
+  function setTheme(theme) {
+    if (model.loading || !['system', 'light', 'dark'].includes(theme) || !latestSettings()) return false;
+    model.theme = theme;
+    const saved = saveState('theme', theme);
     paint();
+    return saved;
   }
-  async function loadCourse(entry) {
-    const course = {id: id(entry.classroom_id), name: entry.course?.name || entry.name || '未命名课程', detailUrl: `${ORIGIN}/v2/web/studentLog/${id(entry.classroom_id)}`, progress: null, progressLoading: true, warnings: []};
+  async function saveIgnore(key, ignored) { return saveMany([key], ignored); }
+  async function saveMany(keys, ignored) {
+    if (model.loading || !Array.isArray(keys) || keys.length > 10000 || !latestSettings()) return false;
+    const tasks = new Map(model.tasks.map(task => [task.key, task]));
+    const eligible = [...new Set(keys)].filter(key => typeof key === 'string' && /^\d+:\d+$/.test(key) && (ignored ? tasks.has(key) : model.ignored.includes(key) || model.autoIgnored.includes(key)));
+    const manual = new Set(model.ignored), records = [];
+    for (const key of eligible) {
+      const task = tasks.get(key);
+      ignored ? manual.add(key) : manual.delete(key);
+      if (!ignored && task && autoIgnoreReasons(task, preferences, Date.now()).length) preferences.restored[key] = taskFingerprint(task);
+      else delete preferences.restored[key];
+      records.push([`task:${key}`, {manual: ignored, restored: preferences.restored[key] || null}]);
+    }
+    if (!records.length) return false;
+    model.ignored = [...manual];
+    const saved = writeRecords(records);
+    paint();
+    return saved;
+  }
+  async function setCourseIgnored(courseId, ignored) {
+    courseId = id(courseId);
+    if (model.loading || !statePrefix || typeof ignored !== 'boolean' || !latestSettings()) return false;
+    if (ignored && !model.availableCourses.some(course => course.id === courseId)) return false;
+    const courses = new Set(model.ignoredCourses);
+    ignored ? courses.add(courseId) : courses.delete(courseId);
+    model.ignoredCourses = [...courses];
+    if (!saveState(`course:${courseId}`, ignored)) { paint(); return false; }
+    if (ignored) {
+      model.courses = model.courses.filter(course => course.id !== courseId);
+      model.tasks = model.tasks.filter(task => task.courseId !== courseId);
+      model.todoKeys = model.todoKeys.filter(key => !key.startsWith(`${courseId}:`));
+      paint();
+    } else await refresh('all', true);
+    return true;
+  }
+  function settingsAccount() {
+    if (model.loading || !statePrefix || !model.accountVerified) throw new Error('请等待账号与数据读取完成后再管理配置');
+    if (!latestSettings()) throw new Error('无法读取本机设置');
+    return id(accountKey.split(':').at(-1));
+  }
+  function exportSettings() {
+    const account = settingsAccount();
+    const day = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'}).format(Date.now());
+    return {fileName: `yuketang-settings-${day}.json`, data: {format: 'yuketang-study-dashboard', version: 1, account, settings: {autoIgnoreExpired: preferences.autoIgnoreExpired, autoIgnoreCompleted: preferences.autoIgnoreCompleted, theme: model.theme, ignoredTasks: [...model.ignored], restored: {...preferences.restored}, ignoredCourses: [...model.ignoredCourses]}}};
+  }
+  function inspectImport(text) {
+    const settings = parseSettingsImport(text, settingsAccount());
+    return {manualCount: settings.ignoredTasks.length, restoredCount: Object.keys(settings.restored).length, courseCount: settings.ignoredCourses.length, theme: settings.theme};
+  }
+  async function importSettings(text) {
+    const settings = parseSettingsImport(text, settingsAccount());
+    const taskPrefix = `${statePrefix}task:`, coursePrefix = `${statePrefix}course:`;
+    const taskKeys = new Set([...model.ignored, ...Object.keys(preferences.restored), ...settings.ignoredTasks, ...Object.keys(settings.restored)]);
+    const courseKeys = new Set([...model.ignoredCourses, ...settings.ignoredCourses]);
+    for (const key of GM_listValues()) {
+      if (key.startsWith(taskPrefix) && /^\d+:\d+$/.test(key.slice(taskPrefix.length))) taskKeys.add(key.slice(taskPrefix.length));
+      if (key.startsWith(coursePrefix) && /^[1-9]\d*$/.test(key.slice(coursePrefix.length))) courseKeys.add(key.slice(coursePrefix.length));
+    }
+    const manual = new Set(settings.ignoredTasks), courses = new Set(settings.ignoredCourses);
+    const records = [['autoIgnoreExpired', settings.autoIgnoreExpired], ['autoIgnoreCompleted', settings.autoIgnoreCompleted], ['theme', settings.theme]];
+    for (const key of taskKeys) records.push([`task:${key}`, {manual: manual.has(key), restored: manual.has(key) ? null : settings.restored[key] || null}]);
+    for (const key of courseKeys) records.push([`course:${key}`, courses.has(key)]);
+    const saved = writeRecords(records);
+    if (saved) { readStorageState(); paint(); await refresh('all', true); }
+    else paint();
+    return saved;
+  }
+  function courseBase(entry) {
+    const courseId = id(entry.classroom_id);
+    const name = typeof entry.course?.name === 'string' ? entry.course.name : typeof entry.name === 'string' ? entry.name : '未命名课程';
+    return {id: courseId, name, detailUrl: `${ORIGIN}/v2/web/studentLog/${courseId}`};
+  }
+  async function loadCourse(entry, scope, previous) {
+    const baseCourse = courseBase(entry), old = previous?.courses.find(course => course.id === baseCourse.id);
+    const readTasks = scope !== 'progress', readProgress = scope !== 'tasks';
+    const progressWarning = warning => /^(进度[:：]|官网未返回有效课程进度)/.test(warning);
+    const warnings = old ? old.warnings.filter(warning => scope === 'tasks' ? progressWarning(warning) : scope === 'progress' ? !progressWarning(warning) : false) : [];
+    const course = {...baseCourse, progress: old?.progress || null, progressLoading: readProgress, progressStale: readProgress ? !!old?.progress : old?.progressStale || false, tasksStatus: readTasks ? 'loading' : old?.tasksStatus || 'not-loaded', progressStatus: readProgress ? 'loading' : old?.progressStatus || 'not-loaded', tasksUpdatedAt: old?.tasksUpdatedAt || previous?.tasksUpdatedAt || null, progressUpdatedAt: old?.progressUpdatedAt || previous?.progressUpdatedAt || null, warnings};
     model.courses.push(course);
+    if (previous) paint();
     let info;
     try {
       const cached = courseInfoCache.get(course.id);
@@ -584,7 +850,18 @@ function createDashboardUI(actions) {
         info = await read(`/v2/api/web/classrooms/${course.id}`, {role: 5}, course);
         if (cachedAccount) courseInfoCache.set(course.id, {value: info, expiresAt: Date.now() + 120000});
       }
-    } catch (error) { courseInfoCache.delete(course.id); course.progressLoading = false; course.warnings.push(`课程信息：${error.message}`); return; }
+    } catch (error) {
+      courseInfoCache.delete(course.id);
+      course.progressLoading = false;
+      if (readTasks) course.tasksStatus = old ? 'stale' : 'error';
+      if (readProgress) course.progressStatus = old?.progress ? 'stale' : 'error';
+      course.warnings.push(`课程信息：${error.message}${old ? '；保留上次读取结果' : ''}`);
+      return;
+    }
+    if (model.ignoredCourses.includes(course.id)) {
+      model.courses = model.courses.filter(item => item.id !== course.id);
+      return;
+    }
     const context = {id: course.id, universityId: info.uv_id};
     let sku;
     try { sku = id(info.sku_id || info.free_sku_id); }
@@ -594,102 +871,129 @@ function createDashboardUI(actions) {
       ['章节', () => read('/mooc-api/v1/lms/learn/course/chapter', {cid: course.id}, context)],
       ['完成状态', () => read('/mooc-api/v1/lms/learn/course/schedule', {cid: course.id, classroom_id: course.id, sign: info.course_sign, is_h5: true}, context)],
       ['待办', () => base ? read(`${base}/todo_list/`, {client_type: 'web'}, context) : Promise.reject(new Error('缺少资源标识'))],
-      ['进度', () => base ? read(`${base}/study_stat/`, {}, context) : Promise.reject(new Error('缺少资源标识'))],
     ];
     // Three courses share at most twelve in-flight reads. No retries or polling.
-    const requests = jobs.map(([, job]) => job());
+    const requests = readTasks ? jobs.map(([, job]) => job()) : [];
+    const progressRequest = readProgress ? base ? read(`${base}/study_stat/`, {}, context) : Promise.reject(new Error('缺少资源标识')) : null;
     let tasksComplete = false;
     async function previewTodos() {
       const [result] = await Promise.allSettled([requests[2]]);
-      if (tasksComplete || result.status !== 'fulfilled' || !Array.isArray(result.value.result)) return;
-      const seen = new Set();
-      for (const item of result.value.result) {
+      if (tasksComplete || result.status !== 'fulfilled') return;
+      let todos;
+      try { todos = todoItems(result.value); } catch { return; }
+      if (todos.some(item => number(item.type) === null || typeof item.name !== 'string')) return;
+      const tasks = new Map(model.tasks.map(task => [task.key, task])), keys = new Set(model.todoKeys.filter(key => !key.startsWith(`${course.id}:`)));
+      for (const item of todos) {
         if (number(item.type) === null || typeof item.name !== 'string') continue;
         let leafId;
         try { leafId = id(item.leaf_id); } catch { continue; }
-        if (seen.has(leafId)) continue;
-        seen.add(leafId);
-        const task = taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, null, item);
-        model.tasks.push(task);
-        model.todoKeys.push(task.key);
+        const task = {...taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, null, item), stale: false};
+        tasks.set(task.key, task);
+        keys.add(task.key);
       }
-      if (seen.size) { model.coverage = '官方待办已先显示，其余课程数据继续读取中…'; paint(); }
+      model.tasks = [...tasks.values()];
+      model.todoKeys = [...keys];
+      model.coverage = '官方待办已先显示，其余课程数据继续读取中…';
+      paint();
     }
     async function loadTasks() {
-      const results = await Promise.allSettled(requests.slice(0, 3));
+      const results = await Promise.allSettled(requests);
       tasksComplete = true;
-      if (results.some(result => result.status === 'rejected')) courseInfoCache.delete(course.id);
+      let failed = results.some(result => result.status === 'rejected');
       results.forEach((result, index) => { if (result.status === 'rejected') course.warnings.push(`${jobs[index][0]}：${result.reason.message}`); });
       const value = index => results[index].status === 'fulfilled' ? results[index].value : null;
-      let leaves = [], schedules = null, todos = [];
-      try { if (value(0)) leaves = chapterLeaves(value(0)); } catch (error) { course.warnings.push(error.message); }
+      let leaves = [], schedules = null, todos = [], todoReliable = false;
+      try { if (value(0)) leaves = chapterLeaves(value(0)); } catch (error) { failed = true; course.warnings.push(error.message); }
       if (value(1)) {
         if (value(1).leaf_schedules && typeof value(1).leaf_schedules === 'object' && !Array.isArray(value(1).leaf_schedules)) schedules = value(1).leaf_schedules;
-        else course.warnings.push('完成状态结构已变化');
+        else { failed = true; course.warnings.push('完成状态结构已变化'); }
       }
       if (value(2)) {
-        if (Array.isArray(value(2).result)) {
-          todos = value(2).result;
-          const expected = number(value(2).count?.total);
-          if (expected !== null && expected !== todos.length) course.warnings.push('待办条数不一致，可能未完整返回');
-        } else course.warnings.push('待办列表结构已变化');
+        try { todos = todoItems(value(2)); todoReliable = true; }
+        catch (error) { failed = true; course.warnings.push(error.message); }
       }
-      const todoMap = new Map();
-      for (const item of todos) {
-        try { todoMap.set(id(item.leaf_id), item); } catch { course.warnings.push('部分待办缺少任务标识，未能展示'); }
-      }
-      const seen = new Set();
-      const tasks = [], todoKeys = [];
-      for (const leaf of leaves) {
-        if (seen.has(String(leaf.id))) continue;
-        seen.add(String(leaf.id));
-        tasks.push(taskFrom(leaf, course, schedules, todoMap.get(String(leaf.id))));
-      }
-      for (const [leafId, item] of todoMap) {
-        const key = `${course.id}:${leafId}`;
-        todoKeys.push(key);
-        if (!seen.has(leafId)) {
-          tasks.push(taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, schedules, item));
-          course.warnings.push('部分待办未出现在章节中，已保留；历史栏目可能不完整');
+      if (failed) courseInfoCache.delete(course.id);
+      const oldTasks = previous?.tasks.filter(task => task.courseId === course.id) || [];
+      if (failed && oldTasks.length) {
+        if (!todoReliable) model.todoKeys = model.todoKeys.filter(key => !key.startsWith(`${course.id}:`)).concat(previous.todoKeys.filter(key => key.startsWith(`${course.id}:`)));
+        course.tasksStatus = 'stale';
+        course.warnings.push('部分任务来源读取失败，保留带时间标记的上次结果');
+      } else {
+        const todoMap = new Map();
+        for (const item of todos) {
+          try { todoMap.set(id(item.leaf_id), item); } catch { course.warnings.push('部分待办缺少任务标识，未能展示'); }
         }
+        const seen = new Set(), tasks = [], todoKeys = [];
+        for (const leaf of leaves) {
+          if (seen.has(String(leaf.id))) continue;
+          seen.add(String(leaf.id));
+          tasks.push({...taskFrom(leaf, course, schedules, todoMap.get(String(leaf.id))), stale: failed});
+        }
+        for (const [leafId, item] of todoMap) {
+          const key = `${course.id}:${leafId}`;
+          todoKeys.push(key);
+          if (!seen.has(leafId)) {
+            tasks.push({...taskFrom({id: leafId, name: String(item.name || '未命名任务'), leaf_type: item.type, start_time: item.publish_time_ts}, course, schedules, item), stale: failed});
+            course.warnings.push('部分待办未出现在章节中，已保留；历史栏目可能不完整');
+          }
+        }
+        model.tasks = model.tasks.filter(task => task.courseId !== course.id).concat(tasks);
+        model.todoKeys = model.todoKeys.filter(key => !key.startsWith(`${course.id}:`)).concat(todoKeys);
+        course.tasksStatus = failed ? 'error' : 'ready';
+        if (!failed) course.tasksUpdatedAt = Date.now();
       }
-      model.tasks = model.tasks.filter(task => task.courseId !== course.id).concat(tasks);
-      model.todoKeys = model.todoKeys.filter(key => !key.startsWith(`${course.id}:`)).concat(todoKeys);
       model.taskCoursesLoaded++;
       paint();
     }
     async function loadProgress() {
-      const [result] = await Promise.allSettled([requests[3]]);
+      const [result] = await Promise.allSettled([progressRequest]);
       course.progressLoading = false;
-      if (result.status === 'fulfilled') {
-        course.progress = progressFrom(result.value);
-        if (!course.progress) { courseInfoCache.delete(course.id); course.warnings.push('官网未返回有效课程进度，无法读取'); }
+      const progress = result.status === 'fulfilled' ? progressFrom(result.value) : null;
+      if (progress) {
+        course.progress = progress;
+        course.progressStale = false;
+        course.progressStatus = 'ready';
+        course.progressUpdatedAt = Date.now();
       } else {
         courseInfoCache.delete(course.id);
-        course.warnings.push(`进度：${result.reason.message}`);
+        course.progressStatus = old?.progress ? 'stale' : 'error';
+        course.warnings.push(`进度：${result.status === 'rejected' ? result.reason.message : '官网未返回有效课程进度'}${old?.progress ? '；保留上次读取结果' : ''}`);
       }
       paint();
     }
-    const results = await Promise.allSettled([previewTodos(), loadTasks(), loadProgress()]);
-    const failure = results.find(result => result.status === 'rejected');
-    if (failure) { courseInfoCache.delete(course.id); throw failure.reason; }
+    const branches = [];
+    if (readTasks) branches.push(previewTodos(), loadTasks());
+    if (readProgress) branches.push(loadProgress());
+    const results = await Promise.allSettled(branches), failure = results.find(result => result.status === 'rejected');
+    if (failure) {
+      courseInfoCache.delete(course.id);
+      if (course.tasksStatus === 'loading') course.tasksStatus = old ? 'stale' : 'error';
+      if (course.progressStatus === 'loading') { course.progressLoading = false; course.progressStatus = old?.progress ? 'stale' : 'error'; }
+      throw failure.reason;
+    }
   }
-  async function refresh() {
+  function snapshot() {
+    if (!accountKey || !initialized) return null;
+    return {account: accountKey, profile: {...model.profile}, courses: model.courses.map(course => ({...course, warnings: [...course.warnings], progress: course.progress ? {...course.progress} : null})), availableCourses: model.availableCourses.map(course => ({...course})), tasks: model.tasks.map(task => ({...task})), todoKeys: [...model.todoKeys], updatedAt: model.updatedAt, tasksUpdatedAt: model.tasksUpdatedAt, progressUpdatedAt: model.progressUpdatedAt};
+  }
+  async function refresh(scope = 'all', force = false) {
     if (model.loading || !home()) return;
-    if (Date.now() - refreshStarted < 5000) return;
+    if (!force && Date.now() - refreshStarted < 5000) return;
+    if (!['all', 'tasks', 'progress'].includes(scope)) scope = 'all';
+    const previous = snapshot();
     refreshStarted = Date.now();
     model.refreshAvailableAt = refreshStarted + 5000;
     stopStorageListeners();
     accountKey = preferenceKey = statePrefix = null;
     preferences = parsePreferences(null);
-    Object.assign(model, {loading: true, fatal: '', taskCoursesLoaded: 0, taskCoursesTotal: 0, profile: {name: '', university: ''}, courses: [], tasks: [], todoKeys: [], ignored: [], updatedAt: null, coverage: '正在读取当前我听的课…', issues: []});
+    Object.assign(model, {loading: true, identityPending: true, fatal: '', accountVerified: false, refreshScope: scope, taskCoursesLoaded: 0, taskCoursesTotal: 0, profile: {name: '', university: ''}, courses: [], availableCourses: [], ignoredCourses: [], tasks: [], todoKeys: [], ignored: [], updatedAt: null, tasksUpdatedAt: null, progressUpdatedAt: null, coverage: '正在核对账号与当前课程…', issues: []});
     paint();
+    let sameAccount = false;
     try {
       // Identity scopes local settings and supplies the displayed name.
       // Course metadata stays only in this tab for two minutes; learning data is fetched afresh.
       // No Cookies, credentials or course responses are persisted.
       const [userResult, listResult] = await Promise.allSettled([read('/v2/api/web/userinfo'), read('/v2/api/web/courses/list', {identity: 2})]);
-      if (listResult.status === 'rejected') throw listResult.reason;
       if (userResult.status === 'fulfilled') {
         const raw = userResult.value, user = Array.isArray(raw) ? raw[0] : raw;
         try {
@@ -697,38 +1001,73 @@ function createDashboardUI(actions) {
           preferenceKey = `ykt-study-dashboard:preferences:v1:${id(user?.user_id)}`;
           statePrefix = `ykt-study-dashboard:state:v2:${id(user?.user_id)}:`;
           bindStorage();
+          model.accountVerified = true;
           model.profile.name = typeof user.name === 'string' ? user.name : '';
         } catch { stopStorageListeners(); accountKey = preferenceKey = statePrefix = null; preferences = parsePreferences(null); model.ignored = []; model.issues.push('无法读取本机忽略设置，本次仅保存在当前页面'); }
-      } else {
-        accountKey = preferenceKey = statePrefix = null; preferences = parsePreferences(null); model.ignored = [];
-        model.issues.push('未能核对账号，忽略操作仅在当前页面生效');
-      }
+      } else model.issues.push('未能核对账号，忽略操作仅在当前页面生效');
       if (!accountKey || cachedAccount !== accountKey) courseInfoCache.clear();
       cachedAccount = accountKey;
+      model.identityPending = false;
+      sameAccount = !!accountKey && previous?.account === accountKey;
+      if (!sameAccount) scope = 'all';
+      model.refreshScope = scope;
+      if (sameAccount) {
+        model.profile = {...previous.profile, name: model.profile.name || previous.profile.name};
+        model.tasks = previous.tasks.map(task => ({...task, stale: scope !== 'progress' || task.stale}));
+        model.todoKeys = [...previous.todoKeys];
+        model.updatedAt = previous.updatedAt;
+        model.tasksUpdatedAt = previous.tasksUpdatedAt;
+        model.progressUpdatedAt = previous.progressUpdatedAt;
+      }
+      if (listResult.status === 'rejected') throw listResult.reason;
       const entries = listResult.value.list;
       if (!Array.isArray(entries)) throw new Error('课程列表结构已变化');
-      model.taskCoursesTotal = entries.length;
-      model.profile.university = entries.map(entry => entry.course?.university_name).find(name => typeof name === 'string' && name) || '';
+      const validEntries = [];
+      for (const entry of entries) {
+        try { model.availableCourses.push(courseBase(entry)); validEntries.push(entry); }
+        catch { model.issues.push('部分课程标识异常，无法读取'); }
+      }
+      const activeEntries = validEntries.filter(entry => !model.ignoredCourses.includes(String(entry.classroom_id)));
+      const activeIds = new Set(activeEntries.map(entry => String(entry.classroom_id)));
+      model.tasks = model.tasks.filter(task => activeIds.has(task.courseId));
+      model.todoKeys = model.todoKeys.filter(key => activeIds.has(key.split(':')[0]));
+      model.taskCoursesTotal = scope === 'progress' ? 0 : activeEntries.length;
+      model.profile.university = entries.map(entry => entry.course?.university_name).find(name => typeof name === 'string' && name) || model.profile.university;
       let next = 0, loaded = 0;
       async function loadNext() {
-        while (next < entries.length && home()) {
-          const entry = entries[next++];
-          try { await loadCourse(entry); }
+        while (next < activeEntries.length && home()) {
+          const entry = activeEntries[next++];
+          if (model.ignoredCourses.includes(String(entry.classroom_id))) {
+            if (scope !== 'progress') model.taskCoursesTotal--;
+            continue;
+          }
+          try { await loadCourse(entry, scope, sameAccount ? previous : null); }
           catch (error) { model.issues.push(`部分课程未能读取：${error.message}`); }
           loaded++;
-          model.coverage = `正在读取课程 ${loaded}/${entries.length} 门；已取得的数据会先显示。`;
+          model.coverage = `正在读取课程 ${loaded}/${activeEntries.length} 门；已取得的数据会先显示。`;
           paint();
         }
       }
       // Reuse a free slot immediately instead of waiting for a whole pair of courses.
       const workers = await Promise.allSettled([loadNext(), loadNext(), loadNext()]);
       workers.forEach(result => { if (result.status === 'rejected') model.issues.push(`部分课程未能读取：${result.reason.message}`); });
-      if (next < entries.length) model.issues.push('已离开首页，剩余课程未读取');
-      model.coverage = `当前「我听的课」${entries.length} 门；不含归档课程。作业栏含课件及练习；考试含测验。`;
-      model.updatedAt = Date.now();
+      if (next < activeEntries.length) model.issues.push('已离开首页，剩余课程未读取');
+      if (scope !== 'progress' && model.courses.every(course => course.tasksStatus === 'ready')) model.tasksUpdatedAt = Date.now();
+      if (scope !== 'tasks' && model.courses.every(course => course.progressStatus === 'ready')) model.progressUpdatedAt = Date.now();
+      model.coverage = `当前「我听的课」${entries.length} 门；本机忽略课程 ${validEntries.filter(entry => model.ignoredCourses.includes(String(entry.classroom_id))).length} 门；不含归档课程。`;
+      if (model.courses.some(course => course.tasksStatus === 'ready' || course.progressStatus === 'ready') || !activeEntries.length) model.updatedAt = Date.now();
       initialized = true;
-    } catch (error) { courseInfoCache.clear(); cachedAccount = null; model.fatal = error.message; }
-    finally { model.loading = false; paint(); }
+    } catch (error) {
+      courseInfoCache.clear(); cachedAccount = null;
+      model.fatal = error.message;
+      if (sameAccount && previous) {
+        model.courses = previous.courses.map(course => ({...course, tasksStatus: scope !== 'progress' ? 'stale' : course.tasksStatus, progressStatus: scope !== 'tasks' ? 'stale' : course.progressStatus, progressLoading: false, progressStale: scope !== 'tasks' || course.progressStale}));
+        model.availableCourses = previous.availableCourses;
+        model.tasks = previous.tasks.map(task => ({...task, stale: scope !== 'progress' || task.stale}));
+        model.todoKeys = previous.todoKeys;
+        model.issues.push('刷新失败；以下为同账号上次读取结果，时间保持原值');
+      }
+    } finally { model.loading = false; model.identityPending = false; paint(); }
   }
   function checkRoute() {
     const atHome = home();
@@ -742,7 +1081,7 @@ function createDashboardUI(actions) {
     if (home()) { ui.setVisible(true); if (!initialized) refresh(); }
     else location.href = `${ORIGIN}/v2/web/index`;
   });
-  GM_registerMenuCommand('刷新仪表盘数据', refresh);
+  GM_registerMenuCommand('刷新仪表盘数据', () => refresh('all'));
   checkRoute();
   setInterval(() => {
     checkRoute();

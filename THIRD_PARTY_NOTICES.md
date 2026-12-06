@@ -15,11 +15,15 @@
 
 - 项目：[Cooanyh/chaoxing-list](https://github.com/Cooanyh/chaoxing-list)
 - 作者或维护者署名：**Cooanyh / Coren**。
-- 核查版本：[`d3253fd26a179b79a02a917b0406ed9c0a36c95a`](https://github.com/Cooanyh/chaoxing-list/tree/d3253fd26a179b79a02a917b0406ed9c0a36c95a)。
-- 许可证：原项目的 [AGPL-3.0](https://github.com/Cooanyh/chaoxing-list/blob/d3253fd26a179b79a02a917b0406ed9c0a36c95a/LICENSE)。
-- 参考内容：紫色侧栏和卡片式仪表盘的视觉方向，待办、作业、考试、课程任务、课程进度的组织方式，截止排序、忽略恢复和读取状态提示，以及 README 的内容结构。
+- 历史核查版本：2.5.1 / [`d3253fd26a179b79a02a917b0406ed9c0a36c95a`](https://github.com/Cooanyh/chaoxing-list/tree/d3253fd26a179b79a02a917b0406ed9c0a36c95a)。
+- 本次核查版本：2.6.0 / [`2d09355ba04aadd6f2856ed3ebb46620d58e24ef`](https://github.com/Cooanyh/chaoxing-list/tree/2d09355ba04aadd6f2856ed3ebb46620d58e24ef)，默认分支 `main`，合并时间为北京时间 2026-12-05 02:47。
+- 许可证：原项目的 [AGPL-3.0](https://github.com/Cooanyh/chaoxing-list/blob/2d09355ba04aadd6f2856ed3ebb46620d58e24ef/LICENSE)，其脚本元数据标注 `AGPL-3.0-or-later`。
+- 历史参考内容：紫色侧栏与卡片仪表盘、栏目组织、截止排序、忽略恢复及读取状态提示。
+- 本次参考内容：紧凑命令栏与统计、主任务区和截止焦点/进度双栏、深浅色和系统主题、快捷搜索、类型筛选、长列表展开、设置分组、课程忽略、配置备份和分层刷新体验。迁移范围与未适配功能见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
 
 本项目根据雨课堂的真实页面和数据结构独立实现上述体验，没有复制其 JavaScript、CSS、图片或学习通接口。原项目源码、图片和许可证文件没有打包进本仓库。
+
+本次升级也没有引入参考项目使用的 Vue、`unsafeWindow`、跨域主题同步或答题页自动点击逻辑。参考其可见效果不改变本项目原有 MIT 版权声明。
 
 ### 甜檸Cirtron / lcandy2 / chaoxing-assignment
 
@@ -36,7 +40,7 @@
 
 - 项目：[ZaytsevZY/yuketang-helper-auto](https://github.com/ZaytsevZY/yuketang-helper-auto)。
 - 作者：**ZaytsevZY**。
-- 核查版本：[`21fff87451358729db6671bea072d8eb78e5c0d5`](https://github.com/ZaytsevZY/yuketang-helper-auto/tree/21fff87451358729db6671bea072d8eb78e5c0d5)，脚本元数据版本为 `1.21.3`。
+- 历史核查版本（2026-12-03）：[`21fff87451358729db6671bea072d8eb78e5c0d5`](https://github.com/ZaytsevZY/yuketang-helper-auto/tree/21fff87451358729db6671bea072d8eb78e5c0d5)，脚本元数据版本为 `1.21.3`；不表示后续安装状态或版本已重新核实。
 - 许可证：原项目的 MIT License。
 - 核查目的：识别已有助手的界面标识、存储命名与页面钩子，避免新仪表盘覆盖或改动它。
 
@@ -47,7 +51,7 @@
 ### 雨课堂 / 学堂在线
 
 - 平台：[雨课堂](https://www.yuketang.cn/)。
-- 核查对象：登录后的雨课堂首页、官方前端 `1.2.374` 及相应的同源只读接口。
+- 历史核查对象（2026-12-03）：登录后的雨课堂首页、官方前端 `1.2.374` 及相应的同源只读接口；后续实际版本需随页面验证重新核对。
 - 使用范围：核实课程、任务、个人完成记录、官方待办及课程进度的字段和页面路径。
 
 本项目没有把官方前端代码、商标、课程内容或接口响应打包分发。浏览器展示的数据来自用户已经登录的账号；脚本不提供平台账号或课程数据。
@@ -63,7 +67,7 @@
 
 ## 图片与依赖
 
-- `assets/dashboard-demo.png` 是本项目界面配合合成课程与任务生成的演示截图，不是真实账号截图，也未使用参考项目图片。
+- `assets/dashboard-demo.png` 和 `assets/dashboard-dark.png` 是本项目界面配合合成课程与任务生成的浅色、深色演示截图，不是真实账号截图，也未使用参考项目图片。
 - 用户提供的视觉参考只用于确定界面方向，没有随仓库公开。
 - 浏览器运行代码没有外部库、CDN 依赖、外部字体、统计服务或第三方数据上传。
 - 开发测试使用 Node.js 内置能力，不需要安装第三方运行依赖。
