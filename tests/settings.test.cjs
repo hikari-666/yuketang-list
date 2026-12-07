@@ -32,6 +32,7 @@ test('configuration import accepts only its own display settings and round-trips
   assert.deepEqual(parse(data), data.settings);
   assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'system'}}).theme, 'system');
   assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'light'}}).theme, 'light');
+  assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'night'}}).theme, 'system');
 });
 
 test('configuration import rejects another account, unsupported schema and malformed JSON', () => {

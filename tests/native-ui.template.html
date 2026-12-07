@@ -45,6 +45,8 @@ const flush=async()=>{for(let i=0;i<5;i++)await Promise.resolve()};
  media.set(false);check(host.dataset.theme==='light'&&document.getElementById('app').dataset.yktDashboardTheme==='light'&&$('#theme-setting').value==='system','system light change updates dashboard and native rail without refresh');
  $('#theme-select').value='light';$('#theme-select').dispatchEvent(new Event('change',{bubbles:true}));await flush();check(host.dataset.theme==='light','light theme can be restored');
  media.set(true);check(host.dataset.theme==='light'&&$('#theme-select').value==='light','explicit light theme does not follow system changes');media.set(nativeDark);
+ check(['#theme-select','#theme-setting'].every(q=>[...$(q).options].map(x=>x.value).join(',')==='system,light,dark'),'one system mode replaces the duplicate night option in both controls');
+ model.theme='night';ui.render(model);media.set(true);check($('#theme-select').value==='system'&&$('#theme-setting').value==='system'&&host.dataset.theme==='dark','legacy night snapshots display and respond as system mode');model.theme='light';ui.render(model);media.set(nativeDark);
  clear();let inputs=[...r.querySelectorAll('[data-task-select]')];inputs[0].click();inputs=[...r.querySelectorAll('[data-task-select]')];inputs[3].dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}));check(r.querySelectorAll('[data-task-select]:checked').length===4,'Shift click selects a contiguous task range');
  $('#ignore-selected').click();await flush();check(calls.ignoreMany.at(-1).length===4,'batch ignore passes selected task keys once');
  clear();$('#select-all').click();check(r.querySelectorAll('[data-task-select]:checked').length===60,'select all applies only to the current sixty visible rows');clear();

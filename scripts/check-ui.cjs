@@ -6,9 +6,11 @@ const source = fs.readFileSync(path.join(root, 'yuketang-list.user.js'), 'utf8')
 const start = source.indexOf('function createDashboardUI(');
 const end = source.indexOf("  if (document.getElementById('ykt-study-dashboard-v1')) return;", start);
 if (start < 0 || end < start) throw new Error('UI boundary not found');
-const code = JSON.stringify(source.slice(start, end) + ';return createDashboardUI(actions);').replace(/</g, '\\u003c');
+const themeStart = source.indexOf('  function resolveTheme('), themeEnd = source.indexOf('  function parseSettingsImport(', themeStart);
+if (themeStart < 0 || themeEnd < themeStart) throw new Error('Theme helper boundary not found');
+const code = JSON.stringify(source.slice(themeStart, themeEnd) + source.slice(start, end) + ';return createDashboardUI(actions);').replace(/</g, '\\u003c');
 const template = fs.readFileSync(path.join(root, 'tests', 'native-ui.template.html'), 'utf8');
 const output = path.join(root, '.checks', 'native-ui.html');
 fs.mkdirSync(path.dirname(output), {recursive: true});
 fs.writeFileSync(output, template.replace('UI_CODE', code));
-console.log(`Open ${output} in a browser. The title must show PASS 44; generating HTML is not a browser test pass.`);
+console.log(`Open ${output} in a browser. The title must show PASS 46; generating HTML is not a browser test pass.`);

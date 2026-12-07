@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.0.0
+// @version      2.0.2
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -152,6 +152,9 @@
     }
     return {keys, reasons};
   }
+  function resolveTheme(mode, systemDark) {
+    return mode === 'light' || mode === 'dark' ? mode : systemDark ? 'dark' : 'light';
+  }
   function parseSettingsImport(text, account) {
     if (typeof text !== 'string' || text.length > 1048576) throw new Error('配置文件过大或不是文本');
     let data;
@@ -163,7 +166,7 @@
     if (!raw || Array.isArray(raw) || typeof raw !== 'object') throw new Error('配置缺少设置内容');
     const fields = ['autoIgnoreExpired', 'autoIgnoreCompleted', 'theme', 'ignoredTasks', 'restored', 'ignoredCourses'];
     if (Object.keys(raw).some(key => !fields.includes(key)) || fields.some(key => !Object.hasOwn(raw, key))) throw new Error('配置字段不完整或包含未知字段');
-    if (typeof raw.autoIgnoreExpired !== 'boolean' || typeof raw.autoIgnoreCompleted !== 'boolean' || !['system', 'light', 'dark'].includes(raw.theme)) throw new Error('配置开关或主题无效');
+    if (typeof raw.autoIgnoreExpired !== 'boolean' || typeof raw.autoIgnoreCompleted !== 'boolean' || !['system', 'light', 'dark', 'night'].includes(raw.theme)) throw new Error('配置开关或主题无效');
     const list = (value, pattern) => {
       if (!Array.isArray(value) || value.length > 10000 || value.some(key => typeof key !== 'string' || !pattern.test(key))) throw new Error('配置中的忽略记录无效');
       return [...new Set(value)];
@@ -176,7 +179,7 @@
       if (!/^[1-9]\d*:[1-9]\d*$/.test(key) || typeof value !== 'string' || value.length >= 200) throw new Error('配置中的恢复记录无效');
       if (!ignoredTasks.includes(key)) restored[key] = value;
     }
-    return {autoIgnoreExpired: raw.autoIgnoreExpired, autoIgnoreCompleted: raw.autoIgnoreCompleted, theme: raw.theme, ignoredTasks, restored, ignoredCourses};
+    return {autoIgnoreExpired: raw.autoIgnoreExpired, autoIgnoreCompleted: raw.autoIgnoreCompleted, theme: raw.theme === 'night' ? 'system' : raw.theme, ignoredTasks, restored, ignoredCourses};
   }
 
   function todoItems(data) {
@@ -311,13 +314,13 @@ function createDashboardUI(actions) {
         @media(prefers-reduced-motion:reduce){.shell{transition:none}.loading-dot{animation:none}}
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.0</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.2</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
         <div class="workspace"><section id="section-todo" class="card workbench"><div class="panel-head"><div><h2 class="panel-title"><span class="dot"></span>任务工作台</h2><div id="tasks-updated" class="panel-note">待办与课程任务已合并 · 重复任务只显示一次</div></div><button class="icon-button" data-refresh="tasks" aria-label="刷新任务" title="只刷新任务">↻</button></div><div class="tabs" role="tablist" aria-label="任务类别"><button class="tab active" data-tab="all" role="tab" aria-selected="true">待办与课程任务<span class="count" id="count-all"></span></button><button class="tab" data-tab="homework" role="tab" aria-selected="false">全部作业<span class="count" id="count-homework"></span></button><button class="tab" data-tab="exam" role="tab" aria-selected="false">全部考试<span class="count" id="count-exam"></span></button></div><div class="filters"><select id="course-filter" aria-label="按课程筛选"><option value="">全部课程</option></select><select id="state-filter" aria-label="按任务状态筛选"><option value="all">全部状态</option><option value="pending">未完成</option><option value="completed">已完成</option><option value="unknown">状态未知</option></select><button id="clear-filters" class="chip">清除筛选</button></div><div id="type-filters" class="types" aria-label="按任务类型筛选"></div><div class="bulkbar"><label><input id="select-all" type="checkbox" aria-label="选择本页任务">本页</label><span id="selection-count">未选择</span><span class="hint">Shift 连选</span><button id="ignore-selected" disabled>忽略选中</button></div><div id="list-todo" class="task-list" role="tabpanel" aria-label="合并任务列表"></div><div class="load-row"><span id="list-summary"></span><button id="load-more" hidden>加载更多 60 条</button></div></section><aside class="side"><section id="section-focus" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--red)"></span>24 小时紧急焦点 <span id="focus-count" class="count"></span></h2><div class="panel-note">仅含有明确截止时间的未完成任务</div></div></div><div id="list-focus" class="focus-list"></div></section><section id="section-progress" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--green)"></span>课程进度</h2><div id="progress-updated" class="panel-note">官方进度 · 不受任务忽略影响</div></div><button class="icon-button" data-refresh="progress" aria-label="刷新课程进度" title="只刷新官方课程进度">↻</button></div><div id="list-progress" class="progress-list"></div></section></aside></div><div class="footnote">只读查询 · 不答题、不签到、不提交、不修改官方学习记录</div>
       </main>
-      <dialog id="settings" aria-labelledby="settings-title"><header class="dialog-head"><h2 id="settings-title">仪表盘设置</h2><button id="settings-close" aria-label="关闭设置">×</button></header><div class="dialog-layout"><nav class="settings-nav" aria-label="设置分类"><button data-setting-page="appearance" class="active">显示与主题</button><button data-setting-page="rules">忽略规则</button><button data-setting-page="courses">课程管理</button><button data-setting-page="ignored">已忽略任务</button><button data-setting-page="backup">配置备份</button></nav><div class="settings-body"><section data-settings-section="appearance"><h3>显示与主题</h3><p>主题同步应用于仪表盘和原生侧栏。课程、任务与账号数据不会上传到第三方。</p><label class="setting-row"><span>界面主题<small>跟随系统会自动响应系统深浅色变化</small></span><select id="theme-setting"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="setting-row"><span>任务显示<small>每页 60 条，使用“加载更多”展开下一页；支持 Shift 连选。</small></span></div></section><section data-settings-section="rules" hidden><h3>自动忽略</h3><p>只改变本机显示。状态未知不会被当作已完成；无截止时间不会被猜测为过期。</p><label class="setting-row"><span>自动忽略过期任务<small>根据明确截止时间或官网逾期标记判断</small></span><input id="auto-ignore-expired" type="checkbox"></label><label class="setting-row"><span>自动忽略已完成任务<small>仅在官网完成状态明确时隐藏</small></span><input id="auto-ignore-completed" type="checkbox"></label></section><section data-settings-section="courses" hidden><h3>课程管理</h3><p>取消勾选后忽略该课程并跳过读取。随时可在此恢复，不会退出课程或修改官网记录。</p><div id="course-settings"></div></section><section data-settings-section="ignored" hidden><h3>已忽略任务</h3><p>恢复只影响本机显示；任务截止或完成状态改变后，自动规则会重新判断。</p><div class="ignored-tools"><label><input id="restore-all" type="checkbox">本页</label><span id="restore-count">未选择</span><button id="restore-selected" disabled>恢复选中</button></div><div id="ignored-list"></div><button id="ignored-more" hidden style="margin-top:10px">加载更多 60 条</button></section><section data-settings-section="backup" hidden><h3>配置导入与导出</h3><p>仅备份本脚本的本机配置，不包含登录凭证、课程响应或官方学习记录。导入前先检查内容。</p><div class="config-actions"><button id="export-settings">导出 JSON</button><button id="choose-import">选择 JSON 文件</button><input id="import-file" type="file" accept="application/json,.json" hidden></div><textarea id="import-text" class="import-text" placeholder="在此粘贴 JSON 配置" aria-label="待导入的 JSON 配置"></textarea><div class="config-actions"><button id="inspect-import">检查配置</button><button id="import-settings" class="primary" disabled>确认导入</button></div><div id="import-summary" class="import-summary">尚未检查配置</div></section><div id="account-note" class="subtle" hidden>完成账号核验后，才可管理课程或导入导出配置。</div><div id="settings-error" class="dialog-error" role="alert"></div></div></div></dialog>
+      <dialog id="settings" aria-labelledby="settings-title"><header class="dialog-head"><h2 id="settings-title">仪表盘设置</h2><button id="settings-close" aria-label="关闭设置">×</button></header><div class="dialog-layout"><nav class="settings-nav" aria-label="设置分类"><button data-setting-page="appearance" class="active">显示与主题</button><button data-setting-page="rules">忽略规则</button><button data-setting-page="courses">课程管理</button><button data-setting-page="ignored">已忽略任务</button><button data-setting-page="backup">配置备份</button></nav><div class="settings-body"><section data-settings-section="appearance"><h3>显示与主题</h3><p>主题同步应用于仪表盘和原生侧栏。课程、任务与账号数据不会上传到第三方。</p><label class="setting-row"><span>界面主题<small>跟随浏览器的系统配色偏好；夜间定时在系统侧统一控制，页面不重复计时</small></span><select id="theme-setting"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="setting-row"><span>任务显示<small>每页 60 条，使用“加载更多”展开下一页；支持 Shift 连选。</small></span></div></section><section data-settings-section="rules" hidden><h3>自动忽略</h3><p>只改变本机显示。状态未知不会被当作已完成；无截止时间不会被猜测为过期。</p><label class="setting-row"><span>自动忽略过期任务<small>根据明确截止时间或官网逾期标记判断</small></span><input id="auto-ignore-expired" type="checkbox"></label><label class="setting-row"><span>自动忽略已完成任务<small>仅在官网完成状态明确时隐藏</small></span><input id="auto-ignore-completed" type="checkbox"></label></section><section data-settings-section="courses" hidden><h3>课程管理</h3><p>取消勾选后忽略该课程并跳过读取。随时可在此恢复，不会退出课程或修改官网记录。</p><div id="course-settings"></div></section><section data-settings-section="ignored" hidden><h3>已忽略任务</h3><p>恢复只影响本机显示；任务截止或完成状态改变后，自动规则会重新判断。</p><div class="ignored-tools"><label><input id="restore-all" type="checkbox">本页</label><span id="restore-count">未选择</span><button id="restore-selected" disabled>恢复选中</button></div><div id="ignored-list"></div><button id="ignored-more" hidden style="margin-top:10px">加载更多 60 条</button></section><section data-settings-section="backup" hidden><h3>配置导入与导出</h3><p>仅备份本脚本的本机配置，不包含登录凭证、课程响应或官方学习记录。导入前先检查内容。</p><div class="config-actions"><button id="export-settings">导出 JSON</button><button id="choose-import">选择 JSON 文件</button><input id="import-file" type="file" accept="application/json,.json" hidden></div><textarea id="import-text" class="import-text" placeholder="在此粘贴 JSON 配置" aria-label="待导入的 JSON 配置"></textarea><div class="config-actions"><button id="inspect-import">检查配置</button><button id="import-settings" class="primary" disabled>确认导入</button></div><div id="import-summary" class="import-summary">尚未检查配置</div></section><div id="account-note" class="subtle" hidden>完成账号核验后，才可管理课程或导入导出配置。</div><div id="settings-error" class="dialog-error" role="alert"></div></div></div></dialog>
     `;
     const $ = selector => root.querySelector(selector);
     const home = () => location.origin === 'https://www.yuketang.cn' && /^\/v2\/web\/index\/?$/.test(location.pathname);
@@ -330,13 +333,13 @@ function createDashboardUI(actions) {
     const urgent = task => task.completed === false && validDate(task.due) && task.due >= Date.now() && task.due <= Date.now() + 86400000;
     function applyTheme() {
         const mode = ['light', 'dark', 'system'].includes(model.theme) ? model.theme : 'system';
-        const resolved = mode === 'system' ? media.matches ? 'dark' : 'light' : mode;
-        host.dataset.theme = resolved;
-        if (app) app.dataset.yktDashboardTheme = resolved;
+        const theme = resolveTheme(mode, media.matches);
+        host.dataset.theme = theme;
+        if (app) app.dataset.yktDashboardTheme = theme;
         $('#theme-select').value = mode;
         $('#theme-setting').value = mode;
     }
-    media.addEventListener?.('change', () => { if (model.theme === 'system') applyTheme(); });
+    media.addEventListener?.('change', () => { if (model.theme === 'system' || model.theme === 'night') applyTheme(); });
     function applyMode() {
         const visible = requestedVisible && home() && !!view && !!menu;
         host.hidden = !visible;
@@ -553,7 +556,7 @@ function createDashboardUI(actions) {
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.0.0'}`;
+        $('#version').textContent = `v${model.version || '2.0.2'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';
@@ -756,6 +759,7 @@ function createDashboardUI(actions) {
     return saved;
   }
   function setTheme(theme) {
+    if (theme === 'night') theme = 'system';
     if (model.loading || !['system', 'light', 'dark'].includes(theme) || !latestSettings()) return false;
     model.theme = theme;
     const saved = saveState('theme', theme);

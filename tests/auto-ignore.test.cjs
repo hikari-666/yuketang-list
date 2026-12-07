@@ -971,6 +971,26 @@ test('theme and ignored-course settings synchronize only to tabs for the same ac
   assert.equal(first.writes.length, before);
 });
 
+test('legacy night settings migrate to the single system mode without changing another account or learning data', async () => {
+  const store = new Map([['ykt-study-dashboard:state:v2:101:theme', 'night']]);
+  const first = runtime({store}), second = runtime({store}), other = runtime({store, account: '102'});
+  await Promise.all([first.settled(), second.settled(), other.settled()]);
+  assert.equal(first.model().theme, 'system');
+  const reads = first.requests.length;
+  await first.actions.setTheme('night');
+  await first.flushStorageEvents();
+  assert.equal(store.get(`${first.statePrefix}theme`), 'system');
+  assert.equal(second.model().theme, 'system');
+  assert.equal(other.model().theme, 'system');
+  assert.equal(first.requests.length, reads);
+  const reopened = runtime({store});
+  await reopened.settled();
+  assert.equal(reopened.model().theme, 'system');
+  const exported = await reopened.actions.exportSettings();
+  assert.equal(exported.data.settings.theme, 'system');
+  assert.equal((await reopened.actions.inspectImport(JSON.stringify(exported.data))).theme, 'system');
+});
+
 test('configuration export and import replace only the verified account local display settings', async () => {
   const store = new Map([['ykt-study-dashboard:ignored:v1:101', ['100:4']]]);
   const app = runtime({store});
