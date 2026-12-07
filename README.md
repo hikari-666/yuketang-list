@@ -130,13 +130,13 @@ node --test
 
 - **56 项 Node 测试通过**，保留 143 条数据/网络边界断言，覆盖只读白名单、旧设置兼容、账号隔离、定向刷新、失败保留、课程跳过、批量操作和配置校验。
 - **匿名浏览器检查 `PASS 46`**，覆盖工作台、统计、系统主题变化、统一自动入口及旧夜间配置迁移、快捷搜索、组合筛选、60 条展开、Shift 选择、导入确认、加载状态和原生菜单。
-- **真实登录首页已验证**自动显示、任务去重、作业/考试视图、搜索、三种主题及原生课程入口。没有修改已安装助手的代码、开关或设置；其自动学习功能不属于本次实测范围。
+- **真实登录首页已验证**自动显示、任务去重、作业/考试视图、搜索、三种主题及原生课程入口。
 - 三门课程的一轮单次观察中，任务刷新约 **3.48 秒**，进度刷新约 **2.40 秒**；任务刷新保留原进度，进度刷新保留原任务。这不是稳定平均耗时，也不保证其他网络相同。
-- 桌面窄窗口已检查；其他账号、其他浏览器、真实手机、长期运行和原助手的自动答题等功能未实测。失败响应与跨账号边界由隔离测试验证。
+- 桌面窄窗口已检查；其他账号、其他浏览器、真实手机和长期运行仍未实测。失败响应与跨账号边界由隔离测试验证。
 
 已安装源码、交付文件与仓库版本应保持一致。完整适配范围和证据见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
 
-需要回退时，从 [1.3.0 固定版本](https://raw.githubusercontent.com/hikari-666/yuketang-list/decabfef56da9a90710f1a21864366c227e2a71b/yuketang-list.user.js) 复制全文到原脚本编辑器并保存，保留同一脚本及本机设置；不需要卸载原助手。
+需要回退时，从 [1.3.0 固定版本](https://raw.githubusercontent.com/hikari-666/yuketang-list/decabfef56da9a90710f1a21864366c227e2a71b/yuketang-list.user.js) 复制全文到原脚本编辑器并保存，保留同一脚本及本机设置。
 
 ## 问题反馈
 
@@ -150,7 +150,6 @@ node --test
 | **OpenAI Codex** | OpenAI 的 AI 编程助手；按 Hikari 的需求编写本项目脚本、测试和文档 |
 | [Cooanyh（Coren）/ chaoxing-list](https://github.com/Cooanyh/chaoxing-list) | 学习仪表盘布局、功能组织、交互和 README 结构参考；原项目采用 AGPL-3.0 |
 | [甜檸Cirtron（lcandy2）/ chaoxing-assignment](https://github.com/lcandy2/user.js/tree/main/websites/chaoxing.com/chaoxing-assignment) | `chaoxing-list` README 注明的原作者及上游项目，沿参考来源链一并致谢 |
-| [ZaytsevZY / yuketang-helper-auto](https://github.com/ZaytsevZY/yuketang-helper-auto) | 已安装助手的共存核查对象；不是本项目功能依赖或代码上游 |
 | 雨课堂 / 学堂在线 | 平台、官方前端和只读数据来源；其前端仅用于核实接口与字段，没有随本项目分发 |
 | [Jan Biniok / Tampermonkey](https://www.tampermonkey.net/) | 用户脚本运行环境及 GM API |
 
