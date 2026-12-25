@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.0.2
+// @version      2.0.3
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -299,6 +299,36 @@ function createDashboardUI(actions) {
       #app.ykt-dashboard-portal-v1>.viewContainer.ykt-dashboard-content-active>:not(#ykt-study-dashboard-v1){display:none!important}
       #ykt-study-dashboard-v1{display:block;width:100%;height:100%;min-width:0;box-sizing:border-box}#ykt-study-dashboard-v1[hidden]{display:none!important}
       @media(max-width:850px){#app.ykt-dashboard-portal-v1>.left__menu{width:70px!important;min-width:70px!important;max-width:70px!important;flex-basis:70px;border-radius:0}#app.ykt-dashboard-portal-v1>.left__menu>.top>.avatarContainer{height:100px!important;min-height:100px;gap:0}#app.ykt-dashboard-portal-v1>.left__menu .avatarStyle{width:36px!important;height:36px!important}#app.ykt-dashboard-portal-v1 .ykt-dashboard-profile-name{display:none}#app.ykt-dashboard-portal-v1>.left__menu>.top>ul>li{height:72px!important;min-height:72px;flex-direction:column!important;justify-content:center;gap:5px;padding:7px 1px!important;font-size:11px!important}#app.ykt-dashboard-portal-v1 .ykt-dashboard-native-entry{flex-direction:column;justify-content:center;gap:5px;padding:7px 1px;font-size:11px}#app.ykt-dashboard-portal-v1 .ykt-dashboard-native-label{font-size:10px;white-space:nowrap}#app.ykt-dashboard-portal-v1>.left__menu>.bottom{padding:0 3px}}
+/* HGL:BEGIN RAIN-ENTRY | 2026-12-25 | presentation only */
+@media screen and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
+
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu {
+  background:radial-gradient(ellipse 210% 58% at -90% 5%,transparent 76%,rgba(218,245,255,.22) 76.5%,transparent 77.4%),
+    linear-gradient(154deg,rgba(130,224,242,.19),transparent 36%,rgba(33,30,88,.13) 69%,rgba(195,179,255,.14)),var(--ykt-rail)!important;
+  box-shadow:inset -1px 0 0 rgba(232,247,255,.50),inset -3px 0 5px rgba(163,227,255,.14);}
+
+}
+/* HGL:END RAIN-ENTRY */
+/* HG2:BEGIN RAIN-RAIL | portal chrome only */
+@media screen and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu {--nav-ink:#253e59;--nav-strong:#143653;--nav-accent:#255a92;--nav-flat:#dcebf4;--nav-top:rgba(239,250,254,.97);--nav-core:rgba(207,229,241,.94);--nav-base:rgba(218,222,247,.96);--nav-ray:rgba(255,255,255,.78);--nav-rim:rgba(119,157,188,.56);--nav-depth:rgba(42,71,108,.27);--nav-hover:rgba(255,255,255,.58);--nav-selected:rgba(249,253,255,.77); --nav-glass-sheet:radial-gradient(ellipse 112% 35% at 4% -15%,transparent 68%,var(--nav-ray) 69%,transparent 71%),radial-gradient(ellipse 130% 55% at 133% 40%,transparent 67%,var(--nav-ray) 68.2%,transparent 69.4%),linear-gradient(157deg,var(--nav-top) 0%,var(--nav-core) 53%,var(--nav-base) 100%);
+--nav-glass-edge:inset 0 1px 0 var(--nav-ray),inset 1px 0 1px var(--nav-ray),inset -1px 0 0 var(--nav-rim),0 4px 18px -10px var(--nav-depth);
+ --ykt-rail-text:var(--nav-ink);background:var(--nav-glass-sheet),var(--nav-flat)!important;
+ color:var(--nav-ink)!important;box-shadow:var(--nav-glass-edge);}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing[data-ykt-dashboard-theme=dark]>.left__menu {--nav-ink:#d8e9f6;--nav-strong:#f0f9ff;--nav-accent:#acd6ff;--nav-flat:#223246;--nav-top:rgba(32,57,73,.97);--nav-core:rgba(28,44,67,.96);--nav-base:rgba(40,42,68,.98);--nav-ray:rgba(204,239,255,.19);--nav-rim:rgba(118,170,198,.42);--nav-depth:rgba(3,12,23,.6);--nav-hover:rgba(163,214,236,.13);--nav-selected:rgba(151,211,246,.20);}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>.avatarContainer .ykt-dashboard-profile-name {color:var(--nav-strong)!important;}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li,#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li>span,#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.bottom>a {color:var(--nav-ink)!important;}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li:not(.ykt-dashboard-nav):hover,
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu .ykt-dashboard-native-entry:hover {background-color:var(--nav-hover)!important;}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu .ykt-dashboard-nav.active .ykt-dashboard-native-entry {background:linear-gradient(105deg,var(--nav-selected),var(--nav-hover))!important;
+ color:var(--nav-strong)!important;box-shadow:inset 3px 0 0 var(--nav-accent),inset 0 1px 0 var(--nav-ray);}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu .ykt-dashboard-native-entry:focus-visible {outline-color:var(--nav-accent);}
+/* Color the two native monochrome SVG menu symbols even when their <use> has a literal white fill. */
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li>svg.icon {color:var(--nav-ink)!important;filter:brightness(0) saturate(100%) invert(25%) sepia(23%) saturate(894%) hue-rotate(166deg) brightness(94%) contrast(91%);}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing[data-ykt-dashboard-theme=dark]>.left__menu>.top>ul>li>svg.icon {filter:brightness(0) invert(.9);}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li>i.iconfont,#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.bottom .downloadbtn {color:var(--nav-ink)!important;}
+}
+/* HG2:END RAIN-RAIL */
     `;
     (document.head || document.documentElement).appendChild(pageStyle);
     root.innerHTML = `
@@ -312,9 +342,87 @@ function createDashboardUI(actions) {
         @media(max-width:1000px){.workspace{grid-template-columns:minmax(0,1fr)}.side{grid-template-columns:1fr 1fr;gap:12px}.task-list{height:420px}.search-wrap{max-width:none}.brand .brand-name{display:none}.intro-side{max-width:55%}.focus-list,.progress-list{max-height:280px}}
         @media(max-width:620px){.shell{padding:10px}.command{height:auto;min-height:54px;flex-wrap:wrap;padding-bottom:9px;gap:7px}.brand .brand-name{display:inline;font-size:13px}.search-wrap{order:3;flex-basis:100%;max-width:none}.command-actions{margin-left:auto}.command-actions select{width:67px}.command-actions #ignored-toggle{font-size:0;padding:7px}.command-actions #ignored-toggle::after{content:'已忽略';font-size:10px}.intro{align-items:flex-start;flex-direction:column}.intro h1{font-size:17px}.intro-side{text-align:left;max-width:100%}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{padding:11px}.kpi-value{font-size:22px}.side{grid-template-columns:1fr}.tabs{padding:7px 7px 0;gap:0}.tab{font-size:11px;padding:9px 7px;gap:4px}.filters{padding:10px 12px 7px}.types{padding:0 12px 10px}.task{align-items:flex-start;flex-wrap:wrap;padding:12px;gap:8px}.task>input{margin:4px 0 0;width:15px;height:15px;flex:0 0 15px}.task-main{width:calc(100% - 28px);flex-basis:calc(100% - 28px)}.task-due{width:auto;text-align:left;margin-left:24px;flex:1}.task-actions{flex-direction:row}.task-list{height:430px}.task-title{font-size:12px}.bulkbar{padding:8px 12px;flex-wrap:wrap}.bulkbar .hint{display:none}.dialog-layout{grid-template-columns:1fr;max-height:calc(100vh - 125px)}.settings-nav{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--border);padding:7px;gap:3px}.settings-nav button{white-space:nowrap;padding:7px;font-size:11px}.settings-body{padding:16px}.dialog-layout{min-height:280px}.dialog-head{padding:12px 15px}}
         @media(prefers-reduced-motion:reduce){.shell{transition:none}.loading-dot{animation:none}}
+/* HGL:BEGIN RAIN | 2026-12-25 | presentation only */
+@media screen and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
+
+:host {--hgl-edge: rgba(137,171,194,.54);
+--hgl-peak: rgba(255,255,255,.98);
+--hgl-side: rgba(163,206,228,.62);
+--hgl-tint: rgba(200,192,242,.34);
+--hgl-i: rgba(255,255,255,.88);
+--hgl-m: rgba(248,253,255,.65);
+--hgl-o: rgba(230,244,254,.77);
+--hgl-spark: rgba(255,255,255,.50);
+--hgl-depth: rgba(36,70,105,.12);
+--hgl-floor: #eaf3f9;
+--hgl-pool-a: rgba(80,186,214,.28);
+--hgl-pool-b: rgba(155,141,225,.24);
+--hgl-arc: rgba(255,255,255,.58);
+--hgl-cove: rgba(59,159,182,.09);
+--hgl-caustic: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20420%20110%22%20preserveAspectRatio%3D%22none%22%3E%3Cdefs%3E%3Cfilter%20id%3D%22bend%22%20x%3D%22-6%25%22%20y%3D%22-20%25%22%20width%3D%22112%25%22%20height%3D%22140%25%22%20color-interpolation-filters%3D%22sRGB%22%3E%3CfeTurbulence%20type%3D%22fractalNoise%22%20baseFrequency%3D%22.009%20.024%22%20numOctaves%3D%221%22%20seed%3D%225%22%20result%3D%22ripples%22%2F%3E%3CfeDisplacementMap%20in%3D%22SourceGraphic%22%20in2%3D%22ripples%22%20scale%3D%224%22%20xChannelSelector%3D%22R%22%20yChannelSelector%3D%22G%22%2F%3E%3C%2Ffilter%3E%3ClinearGradient%20id%3D%22ray%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20stop-color%3D%22%23d8fbff%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%22.27%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%22.81%22%2F%3E%3Cstop%20offset%3D%22.63%22%20stop-color%3D%22%23a3e5fa%22%20stop-opacity%3D%22.36%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cg%20fill%3D%22none%22%20filter%3D%22url(%23bend)%22%20stroke%3D%22url(%23ray)%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M-9%2014%20Q28%203%2075%204%20T181%201%22%20stroke-width%3D%222.2%22%2F%3E%3Cpath%20d%3D%22M260%20110%20C304%20106%20342%20107%20374%2096%20S407%2086%20428%2084%22%20stroke-width%3D%221.8%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E") no-repeat center / 100% 100%;
+--hgl-scene: radial-gradient(ellipse 80% 86% at 2% -37%,transparent 77%,var(--hgl-arc) 77.3%,transparent 77.8%),
+  radial-gradient(ellipse 66% 45% at 108% 1%,transparent 63%,var(--hgl-arc) 63.5%,var(--hgl-cove) 64.4%,transparent 66%),
+  radial-gradient(ellipse 59% 38% at 8% 0%,var(--hgl-pool-a),transparent 95%),
+  radial-gradient(ellipse 67% 49% at 96% 7%,var(--hgl-pool-b),transparent 91%),
+  radial-gradient(ellipse 49% 47% at 59% 106%,var(--hgl-pool-a),transparent 96%);
+--hgl-lens: radial-gradient(ellipse 78% 165% at 101% 160%,transparent 49%,var(--hgl-tint) 51%,transparent 54%),
+  radial-gradient(ellipse 103% 174% at 9% -131%,transparent 74%,var(--hgl-spark) 75.4%,transparent 78%),
+  linear-gradient(149deg,var(--hgl-i),var(--hgl-m) 53%,var(--hgl-o));
+--hgl-pane: linear-gradient(140deg,var(--hgl-i),var(--hgl-m) 49%,var(--hgl-o));
+--hgl-rim: inset 0 1px 0 var(--hgl-peak), inset 1px 0 0 var(--hgl-spark), inset 0 -2px 2px var(--hgl-side), inset -2px 0 3px var(--hgl-tint), 0 2px 4px var(--hgl-depth), 0 9px 24px -11px var(--hgl-depth);
+  --muted:#53647c;--accent:#465eaa;}
+:host([data-theme=dark]) {--hgl-edge: rgba(147,192,218,.38);
+--hgl-peak: rgba(207,239,252,.50);
+--hgl-side: rgba(96,183,204,.28);
+--hgl-tint: rgba(154,139,218,.19);
+--hgl-i: rgba(43,62,82,.89);
+--hgl-m: rgba(24,36,54,.78);
+--hgl-o: rgba(29,45,66,.89);
+--hgl-spark: rgba(179,221,254,.12);
+--hgl-depth: rgba(4,12,23,.40);
+--hgl-floor: #111b2a;
+--hgl-pool-a: rgba(44,139,159,.36);
+--hgl-pool-b: rgba(106,94,169,.27);
+--hgl-arc: rgba(193,226,251,.16);
+--hgl-cove: rgba(62,168,180,.11);
+  --muted:#b2c4da;--accent:#b2c4ff;}
+.shell {background-color:var(--hgl-floor);background-image:var(--hgl-scene);}
+.card, .kpi, .command, dialog#settings {
+  border-color:var(--hgl-edge);
+  background-color:var(--surface);background:var(--hgl-pane);
+  box-shadow:var(--hgl-rim);}
+.kpi, .command {background:var(--hgl-caustic),var(--hgl-lens);}
+.card, dialog#settings {border-radius:17px;}
+.kpi, .command {border-radius:13px;}
+.command {box-shadow:inset 0 1px 0 var(--hgl-peak),inset 0 -1px 0 var(--hgl-side),0 5px 18px -12px var(--hgl-depth);}
+.brand-mark {background-image:linear-gradient(145deg,var(--hgl-peak),transparent 57%);box-shadow:inset 0 1px 0 var(--hgl-peak),inset 0 -1px 2px var(--hgl-side);}
+.panel-head, .dialog-head {background:linear-gradient(108deg,var(--hgl-spark),transparent 54%,var(--hgl-tint));}
+.search-wrap input, .command-actions :is(select,button:not(.primary)):not(:hover) {
+  background:var(--hgl-pane);box-shadow:inset 0 1px 1px var(--hgl-peak),0 1px 2px var(--hgl-depth);}
+#settings {background-color:color-mix(in srgb,var(--surface) 52%,transparent);}
+#settings::backdrop {background-color:rgba(14,27,45,.55);}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .kpi, dialog#settings {-webkit-backdrop-filter:saturate(126%) blur(3px);backdrop-filter:saturate(126%) blur(3px);}
+}
+
+}
+/* HGL:END RAIN */
+/* HG2:BEGIN RAIN-BRAND | retain native rain glyph */
+.command {padding-inline:clamp(10px,1.1vw,17px);}
+.brand .brand-mark {box-sizing:border-box;flex:0 0 32px;min-width:32px;width:32px;height:32px;
+ display:inline-grid;place-items:center;padding:0;font:700 16px/1 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;letter-spacing:0;text-indent:0;text-align:center;}
+@media screen and (not (forced-colors: active)) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
+.brand .brand-mark {color:#205077;border:1px solid #a2c2da;border-radius:10px;
+ background:linear-gradient(145deg,#f7fdff 3%,#d9f0f9 42%,#c8d7f1 100%);
+ box-shadow:inset 0 1px 0 #fff,inset 0 -1px 1px #a9c4d9,0 1px 3px #35587722;}
+:host([data-theme=dark]) .brand .brand-mark {color:#e5f6ff;border-color:#6d8ca9;
+ background:linear-gradient(150deg,#3c6379,#294459 48%,#36435f);box-shadow:inset 0 1px 0 #8fb5c766,inset 0 -1px 1px #183449;}
+}
+@media (max-width:620px) {.command{padding-inline:9px;}.brand .brand-mark{flex-basis:29px;min-width:29px;width:29px;height:29px;}}
+/* HG2:END RAIN-BRAND */
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.2</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.3</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
@@ -556,7 +664,7 @@ function createDashboardUI(actions) {
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.0.2'}`;
+        $('#version').textContent = `v${model.version || '2.0.3'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';

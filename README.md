@@ -1,6 +1,6 @@
 # 雨课堂学习仪表盘
 
-![版本](https://img.shields.io/badge/版本-2.0.2-blue?style=flat-square) ![许可证](https://img.shields.io/badge/许可证-MIT-green?style=flat-square) [![维护者](https://img.shields.io/badge/维护者-Hikari-orange?style=flat-square)](https://github.com/hikari-666)
+![版本](https://img.shields.io/badge/版本-2.0.3-blue?style=flat-square) ![许可证](https://img.shields.io/badge/许可证-MIT-green?style=flat-square) [![维护者](https://img.shields.io/badge/维护者-Hikari-orange?style=flat-square)](https://github.com/hikari-666)
 
 打开雨课堂首页，直接进入学习工作台：顶部查看任务统计，左侧检索合并任务，右侧关注未来 24 小时截止事项和官方课程进度。默认自动忽略已过期、已完成的任务。
 
@@ -10,11 +10,13 @@
 
 ## 界面预览
 
+2.0.3 引入统一的液态玻璃外观：冰蓝与淡紫透光渐变、曲面高光和内嵌 SVG 光纹，优化品牌标记与命令栏留白，并让原生侧栏与工作台风格协调。保留原有浅色、深色和跟随系统主题；不改变任务读取、筛选、忽略、刷新、账号隔离或权限。
+
 ![雨课堂学习仪表盘演示](assets/dashboard-demo.png)
 
-上图为 2.0.0 浅色工作台，使用合成课程和任务，不包含真实账号信息。界面和交互参考 [Cooanyh/chaoxing-list 2.6.0](https://github.com/Cooanyh/chaoxing-list/tree/2d09355ba04aadd6f2856ed3ebb46620d58e24ef)，沿用已核实的雨课堂只读数据源。演示图片与真实平台验证分开记录；具体迁移和未适配内容见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
+上图为 2.0.3 浅色工作台，使用合成课程和任务，不包含真实账号信息。界面和交互参考 [Cooanyh/chaoxing-list 2.6.0](https://github.com/Cooanyh/chaoxing-list/tree/2d09355ba04aadd6f2856ed3ebb46620d58e24ef)，沿用已核实的雨课堂只读数据源。演示图片与真实平台验证分开记录；具体迁移和未适配内容见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
 
-<details><summary>查看深色主题</summary>
+<details><summary>查看 2.0.3 深色主题</summary>
 
 ![雨课堂学习工作台深色演示](assets/dashboard-dark.png)
 
@@ -126,13 +128,15 @@ node --test
 
 运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 46`；生成 HTML 本身不等于浏览器检查通过。
 
-本版验证环境为 Windows、Edge 158.0.4370.61、Tampermonkey 5.5.1 和 Node.js 26.13.1。
+2.0.2 及以前的验证环境为 Windows、Edge 158.0.4370.61、Tampermonkey 5.5.1 和 Node.js 26.13.1。
 
 - **56 项 Node 测试通过**，保留 143 条数据/网络边界断言，覆盖只读白名单、旧设置兼容、账号隔离、定向刷新、失败保留、课程跳过、批量操作和配置校验。
 - **匿名浏览器检查 `PASS 46`**，覆盖工作台、统计、系统主题变化、统一自动入口及旧夜间配置迁移、快捷搜索、组合筛选、60 条展开、Shift 选择、导入确认、加载状态和原生菜单。
 - **真实登录首页已验证**自动显示、任务去重、作业/考试视图、搜索、三种主题及原生课程入口。
 - 三门课程的一轮单次观察中，任务刷新约 **3.48 秒**，进度刷新约 **2.40 秒**；任务刷新保留原进度，进度刷新保留原任务。这不是稳定平均耗时，也不保证其他网络相同。
 - 桌面窄窗口已检查；其他账号、其他浏览器、真实手机和长期运行仍未实测。失败响应与跨账号边界由隔离测试验证。
+
+**2.0.3 界面更新验收：** 原仓库 56 项 Node 测试全部通过；Edge 159.0.4402.78 匿名原生侧栏浏览器检查 `PASS 46`，另核对 390 / 1440 CSS 像素宽度的浅色、深色样例，搜索和设置交互正常。演示使用合成数据，未在真实登录账号安装新版实测。真实登录首页验证与性能数据均为上一版本记录。
 
 已安装源码、交付文件与仓库版本应保持一致。完整适配范围和证据见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
 
