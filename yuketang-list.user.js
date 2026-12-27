@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.0.4
+// @version      2.0.5
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -290,9 +290,19 @@ function installLiquidOptics(scope, selector, key) {
   const paint=()=>{frame=0;if(lit!==target)clear();if(!target?.isConnected||!hover.matches){clear();return;}
     const b=target.getBoundingClientRect(),u=Math.round(x-b.left),v=Math.round(y-b.top);
     // Project a small highlight onto each rim. The nearest rim is brightest; the centre never receives a wash.
+    /* LG4:BEGIN POINTER */
+    const rail=key==='rain-rail'||(key==='study-host'&&(target.id==='spaceLeftContainer'||target.hasAttribute('data-cx-host-sidebar')));
+    /* LG4:END POINTER */
     const spec=(edge,horizontal,coord,dist)=>{
       const amount=(.92/(1+Math.max(0,dist)/48)).toFixed(3);
       const at=horizontal?coord+'px '+(edge==='top'?'0%':'100%'):(edge==='left'?'0%':'100%')+' '+coord+'px';
+      /* LG4:BEGIN POINTER */
+      if(rail){
+        const strength=(.97/(1+Math.max(0,dist)/115)).toFixed(3);
+        const axis=horizontal?'114px 12px':'12px 114px',box=horizontal?'100% 12px':'12px 100%';
+        return 'radial-gradient(ellipse '+axis+' at '+at+',rgba(255,255,255,'+strength+') 0%,rgba(186,241,255,'+(strength*.73).toFixed(3)+') 19%,rgba(166,194,255,'+(strength*.26).toFixed(3)+') 49%,transparent 100%) '+edge+' / '+box+' no-repeat';
+      }
+      /* LG4:END POINTER */
       return 'radial-gradient(ellipse '+(horizontal?'105px 3px':'3px 105px')+' at '+at+',rgba(255,255,255,'+amount+') 0%,rgba(211,242,255,'+(amount*.64).toFixed(3)+') 40%,transparent 99%) '+edge+' / '+(horizontal?'100% 3px':'3px 100%')+' no-repeat';
     };
     target.style.setProperty('--lg3-spec',[spec('top',true,u,v),spec('right',false,v,b.width-u),spec('bottom',true,u,b.height-v),spec('left',false,v,u)].join(','));
@@ -411,6 +421,34 @@ function installLiquidOptics(scope, selector, key) {
 }
 }
 /* LG3:END MATERIAL */
+/* LG4:BEGIN SIDEBAR | static reference + clear Fresnel edge; no layout, hit testing or blur */
+@media screen and (not (forced-colors:active)) and (not (prefers-contrast:more)) and (not (prefers-reduced-transparency:reduce)) {
+@supports (background:color-mix(in srgb,white 50%,transparent)){
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu {
+  --lg4-core:rgba(225,242,253,.79);--lg4-foot:rgba(210,222,248,.80);
+  --lg4-sky:rgba(138,217,241,.42);--lg4-lilac:rgba(178,160,220,.29);
+  --lg4-key:rgba(255,255,255,.92);--lg4-bright:rgba(202,249,255,.85);--lg4-shade:rgba(47,87,125,.43);
+  --lg4-glint:rgba(247,254,255,.87);--lg4-band:rgba(102,182,207,.30);
+  background:var(--lg3-spec,linear-gradient(transparent,transparent)),
+    url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20240%20900%22%20preserveAspectRatio%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22a%22%20x1%3D%220%25%22%20y1%3D%220%25%22%20x2%3D%220%25%22%20y2%3D%22100%25%22%3E%3Cstop%20stop-color%3D%22%23a4efff%22%20stop-opacity%3D%22.08%22%2F%3E%3Cstop%20offset%3D%22.23%22%20stop-color%3D%22%23c9fbff%22%20stop-opacity%3D%22.68%22%2F%3E%3Cstop%20offset%3D%22.53%22%20stop-color%3D%22%23a3caed%22%20stop-opacity%3D%22.06%22%2F%3E%3Cstop%20offset%3D%22.79%22%20stop-color%3D%22%23bcb0ff%22%20stop-opacity%3D%22.54%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23eae9ff%22%20stop-opacity%3D%22.08%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22b%22%3E%3Cstop%20stop-color%3D%22%23acd9f6%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%22.68%22%20stop-color%3D%22%23b7daff%22%20stop-opacity%3D%22.10%22%2F%3E%3Cstop%20offset%3D%22.91%22%20stop-color%3D%22%23e5f8ff%22%20stop-opacity%3D%22.38%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23adc4ff%22%20stop-opacity%3D%22.06%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cpath%20fill%3D%22url%28%23b%29%22%20d%3D%22M240%200H219C250%2084%20198%20120%20210%20185C225%20256%20242%20294%20238%20382C246%20283%20236%20235%20220%20184C211%20144%20240%2096%20240%2054Z%22%2F%3E%3Cpath%20fill%3D%22url%28%23a%29%22%20d%3D%22M237%200C247%2075%20207%20115%20212%20165C213%20198%20230%20229%20233%20256C231%20212%20214%20190%20215%20161C214%20117%20249%2074%20239%200Z%22%2F%3E%3Cpath%20fill%3D%22url%28%23a%29%22%20opacity%3D%22.45%22%20d%3D%22M0%20509C2%20568%2023%20621%2020%20670C18%20711%206%20745%200%20788C0%20740%2015%20700%2016%20666C19%20624%200%20570%200%20543Z%22%2F%3E%3Cpath%20fill%3D%22url%28%23b%29%22%20opacity%3D%22.48%22%20d%3D%22M240%20633C216%20692%20213%20730%20222%20783C230%20838%20239%20865%20233%20900H240C247%20843%20230%20804%20227%20769C222%20717%20230%20675%20240%20653Z%22%2F%3E%3C%2Fsvg%3E") center / 100% 100% no-repeat,
+    radial-gradient(ellipse 11px 32% at 99% 22%,var(--lg4-glint),transparent 98%),
+    radial-gradient(ellipse 8px 26% at 0% 76%,var(--lg4-bright),transparent 99%),
+    linear-gradient(90deg,var(--lg4-key),var(--lg4-shade) 1px,var(--lg4-band) 3px,transparent 8px,transparent calc(100% - 12px),var(--lg4-band) calc(100% - 7px),var(--lg4-shade) calc(100% - 3px),var(--lg4-bright) calc(100% - 1px),var(--lg4-key)),
+    radial-gradient(ellipse 98% 38% at 0% 6%,var(--lg4-sky),transparent 95%),
+    radial-gradient(ellipse 80% 36% at 102% 84%,var(--lg4-lilac),transparent 94%),
+    linear-gradient(158deg,var(--lg4-core),var(--lg4-foot))!important;
+  box-shadow:inset 0 1px 0 var(--lg4-key),inset 0 -1px 0 var(--lg4-shade),inset 0 -3px 6px -4px var(--lg4-bright),0 3px 13px -8px var(--nav-depth)!important;
+}
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing[data-ykt-dashboard-theme=dark]>.left__menu {
+  --lg4-core:rgba(32,54,74,.61);--lg4-foot:rgba(37,41,65,.71);
+  --lg4-sky:rgba(83,170,185,.25);--lg4-lilac:rgba(132,116,194,.21);
+  --lg4-key:rgba(221,250,255,.65);--lg4-bright:rgba(164,230,253,.72);--lg4-shade:rgba(2,11,29,.78);
+  --lg4-glint:rgba(191,244,255,.74);--lg4-band:rgba(111,170,201,.23);
+}
+
+}
+}
+/* LG4:END SIDEBAR */
     `;
     (document.head || document.documentElement).appendChild(pageStyle);
     root.innerHTML = `
@@ -519,7 +557,7 @@ function installLiquidOptics(scope, selector, key) {
 /* LG3:END MATERIAL */
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.4</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.5</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
@@ -765,7 +803,7 @@ function installLiquidOptics(scope, selector, key) {
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.0.4'}`;
+        $('#version').textContent = `v${model.version || '2.0.5'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';
