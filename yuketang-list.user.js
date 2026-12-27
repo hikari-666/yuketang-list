@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.0.3
+// @version      2.0.4
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -245,6 +245,73 @@
 
   // Dashboard UI is inserted here when building the single userscript.
 function createDashboardUI(actions) {
+/* LG3:BEGIN ENGINE */
+function installLiquidOptics(scope, selector, key) {
+  if (!scope || scope.querySelector('[data-lg3-def="' + key + '"]')) return;
+  const doc=scope.ownerDocument || scope, win=doc.defaultView;
+  if(!win?.matchMedia || !win.CSS?.supports('background','color-mix(in srgb, white 50%, transparent)'))return;
+  const make=(name,attrs,parent)=>{
+    const el=doc.createElementNS('http://www.w3.org/2000/svg',name);
+    for(const [a,b] of Object.entries(attrs))el.setAttribute(a,b);
+    parent?.appendChild(el);return el;
+  };
+  const svg=make('svg',{'data-lg3-def':key,'aria-hidden':'true',focusable:'false',width:0,height:0});
+  svg.style.cssText='position:absolute;width:0;height:0;pointer-events:none;overflow:hidden';
+  const id='hikari-optics-'+key;
+  const f=make('filter',{id,x:'0%',y:'0%',width:'100%',height:'100%','color-interpolation-filters':'sRGB'},make('defs',{},svg));
+  // Opposed half-wave fields: neutral .5 throughout the interior, up to +-8 CSS px at the rim.
+  make('feFlood',{'flood-color':'white',result:'plate'},f);
+  for(const [name,dx,dy] of [['left',7,0],['right',-7,0],['top',0,7],['bottom',0,-7]]){
+    make('feOffset',{in:'plate',dx,dy,result:'a'+name},f);
+    const row=(dx<0||dy<0)?'0 0 0 -1 1 ':'0 0 0 1 0 ';
+    make('feColorMatrix',{in:'a'+name,type:'matrix',values:row.repeat(3)+'0 0 0 0 1',result:name},f);
+  }
+  for(const [axis,lo,hi] of [['x','left','right'],['y','top','bottom']]){
+    make('feComposite',{in:lo,in2:hi,operator:'arithmetic',k2:'.5',k3:'.5',result:'d'+axis},f);
+    make('feColorMatrix',{in:'d'+axis,type:'matrix',values:axis==='x'?
+      '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 1':'0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 0 1',result:axis},f);
+  }
+  make('feBlend',{in:'x',in2:'y',mode:'screen',result:'field'},f);
+  make('feGaussianBlur',{in:'field',stdDeviation:'2.2',edgeMode:'duplicate',result:'rounded'},f);
+  make('feDisplacementMap',{in:'SourceGraphic',in2:'rounded',scale:'17',xChannelSelector:'R',yChannelSelector:'G',result:'bent'},f);
+  // Explicitly return the unfiltered centre: 8-bit neutral rounding must not resample small text behind glass.
+  make('feOffset',{in:'plate',dx:14,dy:14,result:'start'},f);
+  make('feOffset',{in:'plate',dx:-14,dy:-14,result:'end'},f);
+  make('feComposite',{in:'start',in2:'end',operator:'in',result:'core'},f);
+  make('feComposite',{in:'bent',in2:'core',operator:'out',result:'rim'},f);
+  make('feComposite',{in:'SourceGraphic',in2:'core',operator:'in',result:'clear'},f);
+  const merge=make('feMerge',{},f);
+  make('feMergeNode',{in:'rim'},merge);make('feMergeNode',{in:'clear'},merge);
+  (scope.nodeType===9?(doc.body||doc.documentElement):scope).appendChild(svg);
+  const hover=win.matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (not (prefers-reduced-transparency:reduce)) and (not (forced-colors:active)) and (not (prefers-contrast:more))');
+  let frame=0,target=null,lit=null,x=0,y=0;
+  const clear=()=>{if(lit){lit.style.removeProperty('--lg3-spec');lit=null;}};
+  const reset=()=>{target=null;if(frame)win.cancelAnimationFrame(frame);frame=0;clear();};
+  const paint=()=>{frame=0;if(lit!==target)clear();if(!target?.isConnected||!hover.matches){clear();return;}
+    const b=target.getBoundingClientRect(),u=Math.round(x-b.left),v=Math.round(y-b.top);
+    // Project a small highlight onto each rim. The nearest rim is brightest; the centre never receives a wash.
+    const spec=(edge,horizontal,coord,dist)=>{
+      const amount=(.92/(1+Math.max(0,dist)/48)).toFixed(3);
+      const at=horizontal?coord+'px '+(edge==='top'?'0%':'100%'):(edge==='left'?'0%':'100%')+' '+coord+'px';
+      return 'radial-gradient(ellipse '+(horizontal?'105px 3px':'3px 105px')+' at '+at+',rgba(255,255,255,'+amount+') 0%,rgba(211,242,255,'+(amount*.64).toFixed(3)+') 40%,transparent 99%) '+edge+' / '+(horizontal?'100% 3px':'3px 100%')+' no-repeat';
+    };
+    target.style.setProperty('--lg3-spec',[spec('top',true,u,v),spec('right',false,v,b.width-u),spec('bottom',true,u,b.height-v),spec('left',false,v,u)].join(','));
+    lit=target;
+  };
+  scope.addEventListener('pointermove',e=>{
+    if(!hover.matches||e.pointerType==='touch'){if(lit||target)reset();return;}
+    const found=e.composedPath().find(n=>n?.nodeType===1&&n.matches(selector))||null;
+    if(!found&&!target&&!lit)return;target=found;x=e.clientX;y=e.clientY;if(!frame)frame=win.requestAnimationFrame(paint);
+  },{passive:true});
+  scope.addEventListener('pointerout',e=>{if((target||lit)&&!(target||lit).contains(e.relatedTarget?.nodeType?e.relatedTarget:null))reset();},{passive:true});
+  scope.addEventListener('pointercancel',reset,{passive:true});
+  win.addEventListener('blur',reset,{passive:true});
+  win.addEventListener('scroll',()=>{if(target||lit)reset();},{capture:true,passive:true});
+  hover.addEventListener?.('change',reset);
+}
+/* LG3:END ENGINE */
+
+
     if (document.getElementById('ykt-study-dashboard-v1')) throw new Error('学习仪表盘已经显示');
     const host = document.createElement('div');
     host.id = 'ykt-study-dashboard-v1';
@@ -329,6 +396,21 @@ function createDashboardUI(actions) {
 #app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.top>ul>li>i.iconfont,#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu>.bottom .downloadbtn {color:var(--nav-ink)!important;}
 }
 /* HG2:END RAIN-RAIL */
+/* LG3:BEGIN MATERIAL */
+@media screen and (not (forced-colors:active)) and (not (prefers-contrast:more)) and (not (prefers-reduced-transparency:reduce)) {
+@supports (background:color-mix(in srgb,white 50%,transparent)){
+#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu{
+  --lg3-spec:linear-gradient(transparent,transparent);
+  background:var(--lg3-spec),linear-gradient(142deg,color-mix(in srgb,var(--nav-top) 88%,transparent),color-mix(in srgb,var(--nav-core) 82%,transparent) 54%,color-mix(in srgb,var(--nav-base) 88%,transparent))!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  background-clip:padding-box!important;
+}
+@media (prefers-reduced-motion:no-preference){ @supports (backdrop-filter:url(#lg3-test)){
+:is(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu):not(:has(dialog[open],[popover]:popover-open,.confirm-overlay,.deadline-reminder-overlay,.cx-progress-popover,.cx-tour-card,.cx-tour-backdrop,.cx-tour-spotlight,.progress-tooltip-portal,.course-ignore-onboarding,.settings-toast,[style*="position: fixed"],[style*="position:fixed"],[role="menu"])){backdrop-filter:url(#hikari-optics-rain-rail)!important;}
+} }
+}
+}
+/* LG3:END MATERIAL */
     `;
     (document.head || document.documentElement).appendChild(pageStyle);
     root.innerHTML = `
@@ -420,9 +502,24 @@ function createDashboardUI(actions) {
 }
 @media (max-width:620px) {.command{padding-inline:9px;}.brand .brand-mark{flex-basis:29px;min-width:29px;width:29px;height:29px;}}
 /* HG2:END RAIN-BRAND */
+/* LG3:BEGIN MATERIAL */
+@media screen and (not (forced-colors:active)) and (not (prefers-contrast:more)) and (not (prefers-reduced-transparency:reduce)) {
+@supports (background:color-mix(in srgb,white 50%,transparent)){
+.card,.kpi,.command,dialog#settings{
+  --lg3-spec:linear-gradient(transparent,transparent);
+  background:var(--lg3-spec),linear-gradient(142deg,color-mix(in srgb,var(--hgl-i) 83%,transparent),color-mix(in srgb,var(--hgl-m) 76%,transparent) 54%,color-mix(in srgb,var(--hgl-o) 86%,transparent))!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  background-clip:padding-box!important;
+}
+@media (prefers-reduced-motion:no-preference){ @supports (backdrop-filter:url(#lg3-test)){
+:is(.card,.kpi,.command,dialog#settings):not(:has(dialog[open],[popover]:popover-open,.confirm-overlay,.deadline-reminder-overlay,.cx-progress-popover,.cx-tour-card,.cx-tour-backdrop,.cx-tour-spotlight,.progress-tooltip-portal,.course-ignore-onboarding,.settings-toast,[style*="position: fixed"],[style*="position:fixed"],[role="menu"])){backdrop-filter:url(#hikari-optics-rain)!important;}
+} }
+}
+}
+/* LG3:END MATERIAL */
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.3</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.4</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
@@ -430,6 +527,10 @@ function createDashboardUI(actions) {
       </main>
       <dialog id="settings" aria-labelledby="settings-title"><header class="dialog-head"><h2 id="settings-title">仪表盘设置</h2><button id="settings-close" aria-label="关闭设置">×</button></header><div class="dialog-layout"><nav class="settings-nav" aria-label="设置分类"><button data-setting-page="appearance" class="active">显示与主题</button><button data-setting-page="rules">忽略规则</button><button data-setting-page="courses">课程管理</button><button data-setting-page="ignored">已忽略任务</button><button data-setting-page="backup">配置备份</button></nav><div class="settings-body"><section data-settings-section="appearance"><h3>显示与主题</h3><p>主题同步应用于仪表盘和原生侧栏。课程、任务与账号数据不会上传到第三方。</p><label class="setting-row"><span>界面主题<small>跟随浏览器的系统配色偏好；夜间定时在系统侧统一控制，页面不重复计时</small></span><select id="theme-setting"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="setting-row"><span>任务显示<small>每页 60 条，使用“加载更多”展开下一页；支持 Shift 连选。</small></span></div></section><section data-settings-section="rules" hidden><h3>自动忽略</h3><p>只改变本机显示。状态未知不会被当作已完成；无截止时间不会被猜测为过期。</p><label class="setting-row"><span>自动忽略过期任务<small>根据明确截止时间或官网逾期标记判断</small></span><input id="auto-ignore-expired" type="checkbox"></label><label class="setting-row"><span>自动忽略已完成任务<small>仅在官网完成状态明确时隐藏</small></span><input id="auto-ignore-completed" type="checkbox"></label></section><section data-settings-section="courses" hidden><h3>课程管理</h3><p>取消勾选后忽略该课程并跳过读取。随时可在此恢复，不会退出课程或修改官网记录。</p><div id="course-settings"></div></section><section data-settings-section="ignored" hidden><h3>已忽略任务</h3><p>恢复只影响本机显示；任务截止或完成状态改变后，自动规则会重新判断。</p><div class="ignored-tools"><label><input id="restore-all" type="checkbox">本页</label><span id="restore-count">未选择</span><button id="restore-selected" disabled>恢复选中</button></div><div id="ignored-list"></div><button id="ignored-more" hidden style="margin-top:10px">加载更多 60 条</button></section><section data-settings-section="backup" hidden><h3>配置导入与导出</h3><p>仅备份本脚本的本机配置，不包含登录凭证、课程响应或官方学习记录。导入前先检查内容。</p><div class="config-actions"><button id="export-settings">导出 JSON</button><button id="choose-import">选择 JSON 文件</button><input id="import-file" type="file" accept="application/json,.json" hidden></div><textarea id="import-text" class="import-text" placeholder="在此粘贴 JSON 配置" aria-label="待导入的 JSON 配置"></textarea><div class="config-actions"><button id="inspect-import">检查配置</button><button id="import-settings" class="primary" disabled>确认导入</button></div><div id="import-summary" class="import-summary">尚未检查配置</div></section><div id="account-note" class="subtle" hidden>完成账号核验后，才可管理课程或导入导出配置。</div><div id="settings-error" class="dialog-error" role="alert"></div></div></div></dialog>
     `;
+/* LG3:BEGIN MOUNT */
+    installLiquidOptics(root,".card,.kpi,.command,dialog#settings",'rain');
+    installLiquidOptics(document,"#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu",'rain-rail');
+/* LG3:END MOUNT */
     const $ = selector => root.querySelector(selector);
     const home = () => location.origin === 'https://www.yuketang.cn' && /^\/v2\/web\/index\/?$/.test(location.pathname);
     const allCourses = () => model.availableCourses?.length ? model.availableCourses : model.courses;
@@ -664,7 +765,7 @@ function createDashboardUI(actions) {
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.0.3'}`;
+        $('#version').textContent = `v${model.version || '2.0.4'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';
