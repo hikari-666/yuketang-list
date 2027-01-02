@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.0.6
+// @version      2.1.0
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -351,6 +351,11 @@ function installLiquidOptics(scope, selector, key) {
     const pageStyle = document.createElement('style');
     pageStyle.id = 'ykt-study-dashboard-portal-style-v1';
     pageStyle.textContent = `
+      @property --ykt-pr-lens{syntax:"<color>";inherits:true;initial-value:#8dbfe8}
+      @property --ykt-pr-glint{syntax:"<color>";inherits:true;initial-value:#e6f5ff}
+      @property --ykt-pr-low{syntax:"<color>";inherits:true;initial-value:#526faf}
+      @property --ykt-pr-soft{syntax:"<color>";inherits:true;initial-value:#c4d7ed}
+      :root:active-view-transition-type(ykt-optical-theme)::view-transition-old(root),:root:active-view-transition-type(ykt-optical-theme)::view-transition-new(root){animation:none;mix-blend-mode:normal}
       #app.ykt-dashboard-portal-v1{--ykt-rail:#535bb0;--ykt-rail-text:#f3f4ff;--ykt-page:#f4f6fa;background:var(--ykt-page)}
       #app.ykt-dashboard-portal-v1[data-ykt-dashboard-theme=dark]{--ykt-rail:#20253b;--ykt-rail-text:#dce3ff;--ykt-page:#111522}
       #app.ykt-dashboard-portal-v1>.left__menu{width:220px!important;min-width:220px!important;max-width:220px!important;flex:0 0 220px;background:var(--ykt-rail)!important;color:var(--ykt-rail-text);border-radius:0 16px 16px 0}
@@ -575,10 +580,45 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
 }
 }
 /* LG3:END MATERIAL */
+/* Optical studio: the controls never overlay task links. */
+@media(prefers-reduced-motion:no-preference){:host{transition:--ykt-pr-lens .26s ease-out,--ykt-pr-glint .26s ease-out,--ykt-pr-low .26s ease-out,--ykt-pr-soft .26s ease-out}.prism-pills button{transition:border-color .18s,color .18s,background-color .18s}}
+:host{--ykt-pr-ink:#365d84;--ykt-pr-ink-dark:#b4d9ff;--ykt-pr-lens:#8dbfe8;--ykt-pr-glint:#e6f5ff;--ykt-pr-low:#526faf;--ykt-pr-soft:#c4d7ed}
+:host([data-prism-palette=mint]){--ykt-pr-ink:#17695a;--ykt-pr-ink-dark:#99e4d1}
+:host([data-prism-palette=dusk]){--ykt-pr-ink:#704099;--ykt-pr-ink-dark:#dbbaff}
+@media screen and (not (forced-colors:active)) and (not (prefers-contrast:more)){
+ :host([data-prism-palette]){--accent:var(--ykt-pr-ink);--accent-soft:color-mix(in oklab,var(--ykt-pr-soft) 38%,white);--hgl-pool-a:color-mix(in oklab,var(--ykt-pr-lens) 38%,transparent);--hgl-pool-b:color-mix(in oklab,var(--ykt-pr-low) 20%,transparent);--hgl-tint:color-mix(in oklab,var(--ykt-pr-low) 20%,transparent)}
+ :host([data-theme=dark][data-prism-palette]){--accent:var(--ykt-pr-ink-dark);--accent-soft:color-mix(in oklab,var(--ykt-pr-low) 34%,#121e2b)}
+}
+.prism{margin:0 0 14px;border:1px solid var(--border);border-radius:15px;background:var(--surface);color:var(--text);overflow:hidden}
+.prism summary{min-height:43px;display:flex;align-items:center;gap:10px;cursor:pointer;padding:7px 15px;list-style:none;user-select:none}.prism summary::-webkit-details-marker{display:none}.prism summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px;border-radius:14px}.prism summary strong{font-size:13px;letter-spacing:.03em}.prism summary small{color:var(--muted);font-variant-numeric:tabular-nums}.prism-caret{margin-left:auto;font-size:19px;line-height:1;transition:transform .2s}.prism[open] .prism-caret{transform:rotate(180deg)}
+.prism-glyph{position:relative;width:24px;height:24px;transform:rotate(-20deg)}.prism-glyph i{position:absolute;inset:6px 2px;border-radius:3px;border:1px solid var(--accent);background:linear-gradient(130deg,var(--ykt-pr-glint),var(--ykt-pr-lens));transform:skewY(-12deg)}.prism-glyph i:first-child{translate:-2px 4px}.prism-glyph i:last-child{translate:2px -4px}
+.prism-body{border-top:1px solid var(--border);display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,.96fr);gap:clamp(14px,2.8vw,38px);padding:14px}.prism-tools{min-width:0;display:grid;align-content:center;gap:8px}
+.prism-frame{position:relative;isolation:isolate;min-height:210px;overflow:hidden;border-radius:12px;display:grid;place-items:center;background:radial-gradient(ellipse at 18% 13%,color-mix(in srgb,var(--ykt-pr-lens) 39%,transparent),transparent 62%),radial-gradient(ellipse at 95% 105%,color-mix(in srgb,var(--ykt-pr-low) 42%,transparent),transparent 63%),#121b2c;color:#edf6ff}
+.prism-frame:after{position:absolute;content:"";inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff28;pointer-events:none}.prism-edition,.prism-legend{z-index:1;position:absolute;left:13px;pointer-events:none;font:600 9px/1.1 "Segoe UI",sans-serif;letter-spacing:.15em}.prism-edition{top:12px}.prism-edition b{padding:0 4px;color:#a7bbcc}.prism-legend{bottom:10px;font:500 12px/1.3 "Segoe UI",sans-serif;letter-spacing:.04em}.prism-legend em{font:10px sans-serif;color:#c4d3e0}
+.prism-viewport{width:100%;height:178px;display:grid;place-items:center;perspective:620px;pointer-events:none}.prism-turn,.prism-axis{width:0;height:0;position:relative;transform-style:preserve-3d}.prism-axis{transform:rotateX(-11deg) rotateZ(-8deg)}.prism-pane{position:absolute;width:25px;height:39px;left:-12.5px;top:-19.5px;border:1px solid #e8feffb5;border-radius:39% 52% 27% 48% / 20% 46% 23% 62%;background:linear-gradient(116deg,#fffc 0%,color-mix(in srgb,var(--ykt-pr-glint) 62%,transparent) 14%,color-mix(in srgb,var(--ykt-pr-lens) 48%,transparent) 45%,color-mix(in srgb,var(--ykt-pr-low) 40%,transparent) 72%,#eefaffac);box-shadow:inset 1px 1px 2px #fffb,inset -2px -1px 2px #c2efff88;transition:transform .5s var(--ykt-pr-ease,cubic-bezier(.2,.8,.2,1))}@media (prefers-reduced-transparency:reduce){.prism .prism-pane{background:var(--ykt-pr-soft);border:1px solid var(--accent);box-shadow:none}.prism .prism-frame{background:var(--surface-2);color:var(--text)}.prism .prism-legend em{color:var(--text)}}
+.prism-pane:after{content:"";position:absolute;inset:3px;border-top:1px solid #ffffffe0;border-radius:inherit}
+.prism-tools fieldset{padding:0;border:0;min-width:0;margin:0;display:flex;gap:8px;align-items:center}.prism-tools legend,.prism-slider{font:600 11px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--text)}.prism-tools legend{float:left;min-width:48px}.prism-pills{display:flex;flex-wrap:wrap;gap:4px}.prism-pills button,.prism-foot button{border:1px solid var(--border);border-radius:99px;background:var(--surface-2);color:var(--text);min-height:30px;padding:4px 10px;font-size:11px;display:inline-flex;gap:5px;align-items:center}.prism-pills button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700}.prism-pills i{width:9px;height:9px;border-radius:50%;background:#638fc6;border:1px solid #0002}.prism-pills [data-prism-palette=mint] i{background:#55ad96}.prism-pills [data-prism-palette=dusk] i{background:#ad83c9}.prism-slider{display:grid;grid-template-columns:48px minmax(72px,1fr) 42px;align-items:center;gap:6px}.prism-slider input{width:100%;min-width:0;min-height:27px;accent-color:var(--accent);padding:0;border:none;background:transparent;cursor:pointer;touch-action:pan-y}.prism-slider output{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}.prism-foot{display:flex;justify-content:space-between;align-items:center;font-size:10px;color:var(--muted)}
+@media (max-width:780px){.prism-body{grid-template-columns:minmax(0,1fr)}.prism-frame{min-height:165px}.prism-viewport{height:150px;transform:scale(.84)}.prism summary{padding:7px 11px}.prism-tools fieldset{align-items:flex-start}}
+@media (pointer:coarse){.prism-pills button,.prism-foot button{min-height:38px}.prism-slider input{min-height:36px}}
+@media (prefers-reduced-motion:reduce){.prism-pane,.prism-caret{transition:none}}
+@media (forced-colors:active){.prism-pane{background:Canvas;border-color:CanvasText}.prism-pills button[aria-pressed=true]{outline:2px solid Highlight}.prism-frame{color:CanvasText;border:1px solid CanvasText}.prism-legend em{color:CanvasText}}
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.0.6</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.1.0</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
+        <details id="prism" class="prism">
+  <summary><span class="prism-glyph" aria-hidden="true"><i></i><i></i><i></i></span><strong>光谱调色台</strong><small id="prism-line">冰川 · 花瓣</small><span class="prism-caret" aria-hidden="true">⌄</span></summary>
+  <div class="prism-body">
+    <div class="prism-frame" aria-hidden="true"><span class="prism-edition">OPTICAL STUDIES <b>/</b> 01</span><div class="prism-viewport"><div class="prism-turn" id="prism-turn"><div class="prism-axis" id="prism-panes"></div></div></div><span class="prism-legend">18 <em>片玻璃</em></span></div>
+    <div class="prism-tools">
+      <fieldset><legend>主题色</legend><div class="prism-pills"><button type="button" data-prism-palette="glacier"><i aria-hidden="true"></i>冰川</button><button type="button" data-prism-palette="mint"><i aria-hidden="true"></i>薄荷</button><button type="button" data-prism-palette="dusk"><i aria-hidden="true"></i>暮紫</button></div></fieldset>
+      <fieldset><legend>玻璃形态</legend><div class="prism-pills"><button type="button" data-prism-pose="petal">花瓣</button><button type="button" data-prism-pose="helix">螺旋</button><button type="button" data-prism-pose="star">星环</button></div></fieldset>
+      <label class="prism-slider">间距 <input id="prism-spread" type="range" min="65" max="140" step="1" value="100" aria-label="玻璃间距"><output for="prism-spread" id="prism-spread-val">100%</output></label>
+      <label class="prism-slider">转速 <input id="prism-speed" type="range" min="0" max="200" step="5" value="65" aria-label="旋转速度"><output for="prism-speed" id="prism-speed-val">0.65×</output></label>
+      <div class="prism-foot"><span>转速设为 0 即暂停</span><button type="button" id="prism-mode">切换深色</button></div>
+    </div>
+  </div>
+</details>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
         <div class="workspace"><section id="section-todo" class="card workbench"><div class="panel-head"><div><h2 class="panel-title"><span class="dot"></span>任务工作台</h2><div id="tasks-updated" class="panel-note">待办与课程任务已合并 · 重复任务只显示一次</div></div><button class="icon-button" data-refresh="tasks" aria-label="刷新任务" title="只刷新任务">↻</button></div><div class="tabs" role="tablist" aria-label="任务类别"><button class="tab active" data-tab="all" role="tab" aria-selected="true">待办与课程任务<span class="count" id="count-all"></span></button><button class="tab" data-tab="homework" role="tab" aria-selected="false">全部作业<span class="count" id="count-homework"></span></button><button class="tab" data-tab="exam" role="tab" aria-selected="false">全部考试<span class="count" id="count-exam"></span></button></div><div class="filters"><select id="course-filter" aria-label="按课程筛选"><option value="">全部课程</option></select><select id="state-filter" aria-label="按任务状态筛选"><option value="all">全部状态</option><option value="pending">未完成</option><option value="completed">已完成</option><option value="unknown">状态未知</option></select><button id="clear-filters" class="chip">清除筛选</button></div><div id="type-filters" class="types" aria-label="按任务类型筛选"></div><div class="bulkbar"><label><input id="select-all" type="checkbox" aria-label="选择本页任务">本页</label><span id="selection-count">未选择</span><span class="hint">Shift 连选</span><button id="ignore-selected" disabled>忽略选中</button></div><div id="list-todo" class="task-list" role="tabpanel" aria-label="合并任务列表"></div><div class="load-row"><span id="list-summary"></span><button id="load-more" hidden>加载更多 60 条</button></div></section><aside class="side"><section id="section-focus" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--red)"></span>24 小时紧急焦点 <span id="focus-count" class="count"></span></h2><div class="panel-note">仅含有明确截止时间的未完成任务</div></div></div><div id="list-focus" class="focus-list"></div></section><section id="section-progress" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--green)"></span>课程进度</h2><div id="progress-updated" class="panel-note">官方进度 · 不受任务忽略影响</div></div><button class="icon-button" data-refresh="progress" aria-label="刷新课程进度" title="只刷新官方课程进度">↻</button></div><div id="list-progress" class="progress-list"></div></section></aside></div><div class="footnote">只读查询 · 不答题、不签到、不提交、不修改官方学习记录</div>
@@ -589,6 +629,85 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     installLiquidOptics(root,".card,.kpi,.command,dialog#settings",'rain');
     installLiquidOptics(document,"#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu",'rain-rail');
 /* LG3:END MOUNT */
+/* Presentation-only: build-time tokens, no remote modules or WebGL context. */
+    const prismTokens = /* PRISM:TOKENS */ {"poses":{"petal":[[0,-38,9,"matrix3d(0.9394,0.2261,-0.2578,0,0,0.7518,0.6594,0,0.3429,-0.6194,0.7062,0,0,0,0,1)"],[12.9968,-35.7083,4.5,"matrix3d(0.7055,0.5454,-0.4525,0,-0.2934,0.806,0.5141,0,0.6451,-0.23,0.7287,0,0,0,0,1)"],[24.4259,-29.1097,-4.5,"matrix3d(0.5317,0.5904,-0.6072,0,-0.6324,0.7537,0.179,0,0.5633,0.2888,0.7741,0,0,0,0,1)"],[32.909,-19,-9,"matrix3d(0.4049,0.7012,-0.5868,0,-0.866,0.5,0,0,0.2934,0.5082,0.8097,0,0,0,0,1)"],[37.4227,-6.5986,-4.5,"matrix3d(0.0775,0.8965,-0.4363,0,-0.9689,0.1708,0.179,0,0.235,0.4089,0.8818,0,0,0,0,1)"],[37.4227,6.5986,4.5,"matrix3d(-0.2893,0.9352,-0.2043,0,-0.8447,-0.1489,0.5141,0,0.4504,0.3213,0.833,0,0,0,0,1)"],[32.909,19,9,"matrix3d(-0.5402,0.8397,-0.0547,0,-0.6511,-0.3759,0.6594,0,0.5331,0.3919,0.7498,0,0,0,0,1)"],[24.4259,29.1097,4.5,"matrix3d(-0.7771,0.6287,-0.0299,0,-0.5513,-0.657,0.5141,0,0.3036,0.416,0.8572,0,0,0,0,1)"],[12.9968,35.7083,-4.5,"matrix3d(-0.9387,0.3143,-0.1415,0,-0.3365,-0.9245,0.179,0,-0.0745,0.2157,0.9736,0,0,0,0,1)"],[0,38,-9,"matrix3d(-0.9394,0,-0.3429,0,0,-1,0,0,-0.3429,0,0.9394,0,0,0,0,1)"],[-12.9968,35.7083,-4.5,"matrix3d(-0.766,-0.3793,-0.519,0,0.3365,-0.9245,0.179,0,-0.5477,-0.0375,0.8358,0,0,0,0,1)"],[-24.4259,29.1097,4.5,"matrix3d(-0.3988,-0.7488,-0.5294,0,0.5513,-0.657,0.5141,0,-0.7328,-0.0868,0.6749,0,0,0,0,1)"],[-32.909,19,9,"matrix3d(-0.0698,-0.8947,-0.4412,0,0.6511,-0.3759,0.6594,0,-0.7558,-0.2412,0.6087,0,0,0,0,1)"],[-37.4227,6.5986,4.5,"matrix3d(0.0689,-0.9223,-0.3804,0,0.8447,-0.1489,0.5141,0,-0.5308,-0.3567,0.7688,0,0,0,0,1)"],[-37.4227,-6.5986,-4.5,"matrix3d(0.2107,-0.949,-0.2344,0,0.9689,0.1708,0.179,0,-0.1299,-0.2648,0.9555,0,0,0,0,1)"],[-32.909,-19,-9,"matrix3d(0.4987,-0.8637,-0.0728,0,0.866,0.5,0,0,0.0364,-0.0631,0.9973,0,0,0,0,1)"],[-24.4259,-29.1097,-4.5,"matrix3d(0.7696,-0.6376,-0.0343,0,0.6324,0.7537,0.179,0,-0.0883,-0.1595,0.9832,0,0,0,0,1)"],[-12.9968,-35.7083,4.5,"matrix3d(0.9552,-0.269,-0.1233,0,0.2934,0.806,0.5141,0,-0.0389,-0.5273,0.8488,0,0,0,0,1)"]],"helix":[[45,-48.45,0,"matrix3d(0.9394,0.3429,0,0,-0.3404,0.9326,0.1197,0,0.041,-0.1125,0.9928,0,0,0,0,1)"],[33.5147,-42.75,30.0293,"matrix3d(0.727,0.1803,0.6625,0,-0.3404,0.9326,0.1197,0,-0.5963,-0.3126,0.7394,0,0,0,0,1)"],[4.9217,-37.05,44.73,"matrix3d(0.1435,-0.0743,0.9869,0,-0.3404,0.9326,0.1197,0,-0.9292,-0.3531,0.1086,0,0,0,0,1)"],[-26.1837,-31.35,36.598,"matrix3d(-0.5132,-0.291,0.8074,0,-0.3404,0.9326,0.1197,0,-0.7879,-0.2134,-0.5777,0,0,0,0,1)"],[-43.9234,-25.65,9.7844,"matrix3d(-0.908,-0.3591,0.2159,0,-0.3404,0.9326,0.1197,0,-0.2443,0.0352,-0.9691,0,0,0,0,1)"],[-39.2422,-19.95,-22.0238,"matrix3d(-0.8393,-0.244,-0.4859,0,-0.3404,0.9326,0.1197,0,0.4239,0.2659,-0.8658,0,0,0,0,1)"],[-14.5296,-14.25,-42.5898,"matrix3d(-0.3422,-0.0043,-0.9396,0,-0.3404,0.9326,0.1197,0,0.8758,0.3608,-0.3206,0,0,0,0,1)"],[17.5997,-8.55,-41.4156,"matrix3d(0.3296,0.2376,-0.9137,0,-0.3404,0.9326,0.1197,0,0.8806,0.2716,0.3883,0,0,0,0,1)"],[40.7452,-2.85,-19.1006,"matrix3d(0.8331,0.3582,-0.4214,0,-0.3404,0.9326,0.1197,0,0.4359,0.0437,0.8989,0,0,0,0,1)"],[43.092,2.85,12.9645,"matrix3d(0.9114,0.296,0.286,0,-0.3404,0.9326,0.1197,0,-0.2313,-0.2065,0.9507,0,0,0,0,1)"],[23.4423,8.55,38.4117,"matrix3d(0.5244,0.0826,0.8475,0,-0.3404,0.9326,0.1197,0,-0.7805,-0.3513,0.5172,0,0,0,0,1)"],[-8.1737,14.25,44.2515,"matrix3d(-0.1303,-0.1729,0.9763,0,-0.3404,0.9326,0.1197,0,-0.9312,-0.3168,-0.1803,0,0,0,0,1)"],[-35.6173,19.95,27.5028,"matrix3d(-0.7184,-0.3401,0.6068,0,-0.3404,0.9326,0.1197,0,-0.6066,-0.1206,-0.7858,0,0,0,0,1)"],[-44.88,25.65,-3.2848,"matrix3d(-0.9399,-0.3338,-0.0725,0,-0.3404,0.9326,0.1197,0,0.0276,0.1372,-0.9902,0,0,0,0,1)"],[-31.2333,31.35,-32.3957,"matrix3d(-0.6815,-0.157,-0.7147,0,-0.3404,0.9326,0.1197,0,0.6478,0.3249,-0.6891,0,0,0,0,1)"],[-1.6435,37.05,-44.97,"matrix3d(-0.0753,0.0999,-0.9921,0,-0.3404,0.9326,0.1197,0,0.9372,0.3468,-0.0363,0,0,0,0,1)"],[28.7853,42.75,-34.5891,"matrix3d(0.5693,0.3058,-0.7631,0,-0.3404,0.9326,0.1197,0,0.7483,0.1916,0.6351,0,0,0,0,1)"],[44.5205,48.45,-6.5521,"matrix3d(0.9234,0.3556,-0.1446,0,-0.3404,0.9326,0.1197,0,0.1774,-0.0613,0.9822,0,0,0,0,1)"]],"star":[[0,-56,8,"matrix3d(0.9224,-0.0778,-0.3784,0,0.2072,0.9264,0.3146,0,0.326,-0.3685,0.8706,0,0,0,0,1)"],[11.9707,-32.8892,6.1284,"matrix3d(0.5883,0.7731,0.2372,0,-0.6996,0.3394,0.6288,0,0.4056,-0.5359,0.7405,0,0,0,0,1)"],[35.9961,-42.8985,1.3892,"matrix3d(0.7566,0.5333,-0.3784,0,-0.4368,0.8428,0.3146,0,0.4867,-0.0727,0.8706,0,0,0,0,1)"],[30.3109,-17.5,-4,"matrix3d(-0.0463,0.9704,0.2372,0,-0.7541,-0.1897,0.6288,0,0.6551,-0.1498,0.7405,0,0,0,0,1)"],[55.1492,-9.7243,-7.5175,"matrix3d(0.2368,0.8949,-0.3784,0,-0.8763,0.3649,0.3146,0,0.4195,0.2571,0.8706,0,0,0,0,1)"],[34.4683,6.0777,-7.5175,"matrix3d(-0.6592,0.7136,0.2372,0,-0.4558,-0.63,0.6288,0,0.5981,0.3064,0.7405,0,0,0,0,1)"],[48.4974,28,-4,"matrix3d(-0.3938,0.8377,-0.3784,0,-0.9058,-0.2838,0.3146,0,0.1561,0.4666,0.8706,0,0,0,0,1)"],[22.4976,26.8116,1.3892,"matrix3d(-0.9636,0.1229,0.2372,0,0.0558,-0.7756,0.6288,0,0.2613,0.6192,0.7405,0,0,0,0,1)"],[19.1531,52.6228,6.1284,"matrix3d(-0.8402,0.3886,-0.3784,0,-0.5115,-0.7996,0.3146,0,-0.1803,0.4578,0.8706,0,0,0,0,1)"],[0,35,8,"matrix3d(-0.8172,-0.5252,0.2372,0,0.5413,-0.5582,0.6288,0,-0.1979,0.6423,0.7405,0,0,0,0,1)"],[-19.1531,52.6228,6.1284,"matrix3d(-0.8934,-0.2424,-0.3784,0,0.1222,-0.9413,0.3146,0,-0.4324,0.2348,0.8706,0,0,0,0,1)"],[-22.4976,26.8116,1.3892,"matrix3d(-0.2884,-0.9277,0.2372,0,0.7735,-0.0797,0.6288,0,-0.5644,0.3648,0.7405,0,0,0,0,1)"],[-48.4974,28,-4,"matrix3d(-0.5285,-0.7599,-0.3784,0,0.6987,-0.6426,0.3146,0,-0.4822,-0.0981,0.8706,0,0,0,0,1)"],[-34.4683,6.0777,-7.5175,"matrix3d(0.3754,-0.896,0.2372,0,0.6437,0.4361,0.6288,0,-0.6669,-0.0833,0.7405,0,0,0,0,1)"],[-55.1492,-9.7243,-7.5175,"matrix3d(0.0836,-0.9219,-0.3784,0,0.9483,-0.0431,0.3146,0,-0.3063,-0.3851,0.8706,0,0,0,0,1)"],[-30.3109,-17.5,-4,"matrix3d(0.8635,-0.4451,0.2372,0,0.2128,0.7479,0.6288,0,-0.4573,-0.4925,0.7405,0,0,0,0,1)"],[-35.9961,-42.8985,1.3892,"matrix3d(0.6566,-0.6525,-0.3784,0,0.7541,0.5765,0.3146,0,0.0129,-0.4919,0.8706,0,0,0,0,1)"],[-11.9707,-32.8892,6.1284,"matrix3d(0.9476,0.2141,0.2372,0,-0.3177,0.7097,0.6288,0,-0.0337,-0.6712,0.7405,0,0,0,0,1)"]]},"palettes":{"glacier":{"accent":"#5153c8","edge":"#cfe6fa","soft":"#a6d1f7","shadow":"#1b2d44","haze":"#5388de","bright":"#9ecdf5"},"mint":{"accent":"#08756c","edge":"#d0efe3","soft":"#a7dfd4","shadow":"#1a323a","haze":"#30a68d","bright":"#9fdfc8"},"dusk":{"accent":"#8247ac","edge":"#e6defd","soft":"#cdc4fa","shadow":"#272945","haze":"#9d71d6","bright":"#cebcf9"}},"ease":"linear(0,0.0925,0.2909,0.5104,0.7042,0.8525,0.9529,1.0121,1.0404,1.0481,1.044,1.0346,1.0241,1.0146,1.0074,1.0025,0.9995,0.9981,1)"} /* PRISM:END */;
+    const lab = root.querySelector('#prism'), stage = root.querySelector('#prism-panes'), turn = root.querySelector('#prism-turn');
+    const modes = {glacier:'冰川',mint:'薄荷',dusk:'暮紫',petal:'花瓣',helix:'螺旋',star:'星环'};
+    const preferenceKey = 'hikari.ykt.visual-studio.v1';
+    let optical = {palette:'glacier',pose:'petal',spread:100,speed:65};
+    try {
+      const obj = JSON.parse(localStorage.getItem(preferenceKey) || '{}');
+      if (Object.hasOwn(prismTokens.palettes,obj.palette)) optical.palette=obj.palette;
+      if (Object.hasOwn(prismTokens.poses,obj.pose)) optical.pose=obj.pose;
+      for (const [key,min,max] of [['spread',65,140],['speed',0,200]]) if (Number.isFinite(obj[key])) optical[key]=Math.min(max,Math.max(min,Math.round(obj[key])));
+    } catch { /* Storage is optional. */ }
+    const saveOptical = () => {try{localStorage.setItem(preferenceKey,JSON.stringify(optical));}catch{}};
+    const lessMotion = window.matchMedia('(prefers-reduced-motion:reduce)');
+    const moreContrast = window.matchMedia('(forced-colors:active)');
+    let spin, inView=true;
+    const syncSpin=()=>{
+      const visible=lab.open && !host.hidden && !document.hidden && inView && optical.speed>0 && !lessMotion.matches && !moreContrast.matches;
+      if(!visible){spin?.pause();return;}
+      if(!turn.animate) return;
+      if(!spin)spin=turn.animate([{transform:'rotateY(0deg)'},{transform:'rotateY(360deg)'}],{duration:12000,iterations:Infinity});
+      if(spin.updatePlaybackRate)spin.updatePlaybackRate(optical.speed/100);else spin.playbackRate=optical.speed/100;
+      if(spin.playState!=='running')spin.play();
+    };
+    function applyOptical() {
+      const c=prismTokens.palettes[optical.palette];
+      host.dataset.prismPalette=optical.palette;
+      for(const [name,value] of Object.entries({'--ykt-pr-lens':c.bright,'--ykt-pr-soft':c.soft,'--ykt-pr-low':c.haze,'--ykt-pr-glint':c.edge,'--ykt-pr-ease':prismTokens.ease}))host.style.setProperty(name,value);
+      for(const b of lab.querySelectorAll('[data-prism-palette]'))b.setAttribute('aria-pressed',String(b.dataset.prismPalette===optical.palette));
+      for(const b of lab.querySelectorAll('[data-prism-pose]'))b.setAttribute('aria-pressed',String(b.dataset.prismPose===optical.pose));
+      lab.querySelector('#prism-line').textContent=modes[optical.palette]+' · '+modes[optical.pose];
+      for(const k of ['speed','spread']){
+        const text=k==='speed'?(optical.speed/100).toFixed(2)+'×':optical.spread+'%';
+        const el=lab.querySelector('#prism-'+k);
+        el.value=optical[k];el.setAttribute('aria-valuetext',text);
+        lab.querySelector('#prism-'+k+'-val').textContent=text;
+      }
+      if(lab.open){
+        if(!stage.childElementCount){const frag=document.createDocumentFragment();for(let i=0;i<18;i++){const pane=document.createElement('i');pane.className='prism-pane';frag.appendChild(pane);}stage.appendChild(frag);}
+        const factor=optical.spread/100;
+        prismTokens.poses[optical.pose].forEach(([x,y,z,m],i)=>{stage.children[i].style.transform='translate3d('+x*factor+'px,'+y*factor+'px,'+z*factor+'px) '+m;});
+      }
+      syncSpin();
+    }
+    lab.addEventListener('toggle',()=>{if(lab.open)applyOptical();else syncSpin();});
+    lab.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+      if(b.dataset.prismPalette){optical.palette=b.dataset.prismPalette;}else if(b.dataset.prismPose){optical.pose=b.dataset.prismPose;}else return;
+      applyOptical();saveOptical();
+    });
+    let opticalFrame=0;
+    lab.addEventListener('input',e=>{
+      if(!['prism-speed','prism-spread'].includes(e.target.id))return;
+      optical[e.target.id.slice(6)]=Number(e.target.value);
+      if(!opticalFrame)opticalFrame=requestAnimationFrame(()=>{opticalFrame=0;applyOptical();});
+    });
+    lab.addEventListener('change',e=>{if(e.target.type==='range')saveOptical();});
+    if(typeof IntersectionObserver==='function')new IntersectionObserver(entries=>{inView=entries[0].isIntersecting;syncSpin();}).observe(lab);
+    lessMotion.addEventListener?.('change',syncSpin);moreContrast.addEventListener?.('change',syncSpin);
+    document.addEventListener('visibilitychange',syncSpin);
+    applyOptical();
+    let activeReveal=null;
+    function switchTheme(value,origin,event){
+      const apply=()=>run(()=>actions.setTheme(value));
+      if(!event.isTrusted || !document.startViewTransition || lessMotion.matches || moreContrast.matches || document.hidden || document.activeViewTransition || activeReveal || host.dataset.theme===resolveTheme(value,media.matches))return apply();
+      const rect=origin.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+      const radius=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y));
+      let changed=false;const applyOnce=()=>{if(!changed){changed=true;return apply();}};
+      let transition;
+      try{transition=document.startViewTransition({update:applyOnce,types:['ykt-optical-theme']});}
+      catch{return applyOnce();}
+      activeReveal=transition;
+      transition.ready.then(()=>{
+        document.documentElement.animate([{clipPath:'circle(0px at '+x+'px '+y+'px)'},{clipPath:'circle('+radius+'px at '+x+'px '+y+'px)'}],
+          {duration:350,easing:'cubic-bezier(.2,.75,.24,1)',pseudoElement:'::view-transition-new(root)'});
+      }).catch(()=>{});
+      transition.finished.catch(()=>{}).finally(()=>{activeReveal=null;});
+      transition.updateCallbackDone.catch(applyOnce);
+    }
+    lab.querySelector('#prism-mode').addEventListener('click',e=>switchTheme(host.dataset.theme==='dark'?'light':'dark',e.currentTarget,e));
     const $ = selector => root.querySelector(selector);
     const home = () => location.origin === 'https://www.yuketang.cn' && /^\/v2\/web\/index\/?$/.test(location.pathname);
     const allCourses = () => model.availableCourses?.length ? model.availableCourses : model.courses;
@@ -602,6 +721,8 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
         const mode = ['light', 'dark', 'system'].includes(model.theme) ? model.theme : 'system';
         const theme = resolveTheme(mode, media.matches);
         host.dataset.theme = theme;
+        $('#prism-mode').textContent = theme==='dark' ? '切换浅色' : '切换深色';
+        $('#prism-mode').disabled = !!model.loading;
         if (app) app.dataset.yktDashboardTheme = theme;
         $('#theme-select').value = mode;
         $('#theme-setting').value = mode;
@@ -610,6 +731,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     function applyMode() {
         const visible = requestedVisible && home() && !!view && !!menu;
         host.hidden = !visible;
+        syncSpin();
         view?.classList.toggle('ykt-dashboard-content-active', visible);
         app?.classList.toggle('ykt-dashboard-showing', visible);
         entry?.classList.toggle('active', visible);
@@ -823,7 +945,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.0.6'}`;
+        $('#version').textContent = `v${model.version || '2.1.0'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';
@@ -905,7 +1027,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     $('#course-filter').addEventListener('change', event => { selectedCourse = event.target.value; resetSelection(); renderMain(true); });
     $('#state-filter').addEventListener('change', event => { stateFilter = event.target.value; resetSelection(); renderMain(true); });
     $('#search').addEventListener('input', event => { search = event.target.value.trim().toLocaleLowerCase(); resetSelection(); renderMain(true); });
-    for (const selector of ['#theme-select', '#theme-setting']) $(selector).addEventListener('change', event => run(() => actions.setTheme(event.target.value)));
+    for (const selector of ['#theme-select', '#theme-setting']) $(selector).addEventListener('change', event => switchTheme(event.target.value,event.target,event));
     $('#auto-ignore-expired').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreExpired', event.target.checked)));
     $('#auto-ignore-completed').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreCompleted', event.target.checked)));
     root.addEventListener('change', event => { if (event.target.matches('[data-course-visible]')) run(() => actions.setCourseIgnored(event.target.dataset.courseVisible, !event.target.checked)); });

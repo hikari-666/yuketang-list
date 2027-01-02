@@ -1,0 +1,14 @@
+{
+  "name": "yuketang-optical-tokens",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "check": "node generate.mjs --check"
+  },
+  "devDependencies": {
+    "three": "0.188.0",
+    "culori": "4.0.2",
+    "motion": "15.1.0"
+  }
+}

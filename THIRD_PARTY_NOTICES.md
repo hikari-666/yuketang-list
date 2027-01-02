@@ -73,3 +73,10 @@
 - 开发测试使用 Node.js 内置能力，不需要安装第三方运行依赖。
 
 本仓库只对独立编写的本项目代码与文档沿用 MIT 许可，不重新授予上述第三方项目、平台或商标的权利。
+
+
+## 2.1.0 可选光谱调色台
+
+姿态、色阶及曲线均由本项目构建期工具产生：[Three.js](https://github.com/mrdoob/three.js) 0.188.0（MIT，Euler、Quaternion、Matrix4）、[Culori](https://github.com/danburzo/culori) 4.0.2（MIT，OKLab）、[Motion](https://github.com/motiondivision/motion) 15.1.0（MIT，spring）。运行时只读固定数值，使用 CSS 3D 和 Web Animations，无网络加载、无 WebGL 依赖。凸透镜边缘和切换动效参考 [Glassy Liquid](https://github.com/9und30/glassy-liquid) 与 [React Bits](https://github.com/DavidHDev/react-bits) 的交互方向；未复制二者实现或捆绑运行库。
+
+重建：进入 `tools/prism`，使用 `npm ci --ignore-scripts` 安装锁定的开发依赖，`npm run check` 校验发布物中的数值，或 `npm run generate` 重新生成。普通安装不需要 Node 或依赖。

@@ -13,4 +13,4 @@ const template = fs.readFileSync(path.join(root, 'tests', 'native-ui.template.ht
 const output = path.join(root, '.checks', 'native-ui.html');
 fs.mkdirSync(path.dirname(output), {recursive: true});
 fs.writeFileSync(output, template.replace('UI_CODE', code));
-console.log(`Open ${output} in a browser. The title must show PASS 46; generating HTML is not a browser test pass.`);
+console.log(`Open ${output} in a browser. The title must show PASS 56; generating HTML is not a browser test pass.`);

@@ -1,6 +1,6 @@
 # 雨课堂学习仪表盘
 
-![版本](https://img.shields.io/badge/版本-2.0.6-blue?style=flat-square) ![许可证](https://img.shields.io/badge/许可证-MIT-green?style=flat-square) [![维护者](https://img.shields.io/badge/维护者-Hikari-orange?style=flat-square)](https://github.com/hikari-666)
+![版本](https://img.shields.io/badge/版本-2.1.0-blue?style=flat-square) ![许可证](https://img.shields.io/badge/许可证-MIT-green?style=flat-square) [![维护者](https://img.shields.io/badge/维护者-Hikari-orange?style=flat-square)](https://github.com/hikari-666)
 
 打开雨课堂首页，直接进入学习工作台：顶部查看任务统计，左侧检索合并任务，右侧关注未来 24 小时截止事项和官方课程进度。默认自动忽略已过期、已完成的任务。
 
@@ -9,6 +9,19 @@
 这是面向雨课堂的独立 Tampermonkey 用户脚本。
 
 ## 界面预览
+
+**2.1.0 · 光谱调色台：** 展开首页问候下的「光谱调色台」，可以切换冰川、薄荷和暮紫色盘，拖动间距或转速，观察 18 片玻璃在花瓣、螺旋和星环间变形。
+
+![光谱调色台·深色桌面，合成数据](assets/prism-desktop.png)
+
+<details><summary>查看 390px 触屏布局</summary>
+
+![光谱调色台·触屏，合成数据](assets/prism-mobile.png)
+
+</details>
+
+色盘与原浅色／深色／跟随系统相互独立。调色台默认收起，收起、离开可见区域、切到后台或开启减少动态效果时停止自动旋转。调色台只记视觉选择，不写课程、任务或进度。初次加载不创建 3D 片，未添加 CDN 或外部脚本。
+
 
 **v2.0.6 侧栏更新：** 把侧栏圆角、左右留白和底边露出的黑底改为与工作台相同的冰蓝或夜蓝底色；收轻玻璃内缘的暗线，保留原有的弯曲折射带、鼠标高光和键盘焦点。不调整侧栏宽度、菜单位置或业务逻辑。
 
@@ -64,7 +77,7 @@
 
 如果浏览器只显示脚本文本，在 Tampermonkey 中选择“添加新脚本”，全选替换为脚本全文，按 `Ctrl+S` 保存。
 
-已安装本仓库的用户在 Tampermonkey 中检查更新，确认版本为 `2.0.6` 后刷新雨课堂即可，沿用现有脚本及本机设置，无需另装一份。若旧版未绑定本仓库更新地址，可在原脚本编辑器中覆盖全文并保存。旧名为“雨课堂学习仪表盘（独立只读版）”，当前名称为“雨课堂学习仪表盘”，命名空间及设置键保持不变；不要再添加第二个仪表盘脚本。
+已安装本仓库的用户在 Tampermonkey 中检查更新，确认版本为 `2.1.0` 后刷新雨课堂即可，沿用现有脚本及本机设置，无需另装一份。若旧版未绑定本仓库更新地址，可在原脚本编辑器中覆盖全文并保存。旧名为“雨课堂学习仪表盘（独立只读版）”，当前名称为“雨课堂学习仪表盘”，命名空间及设置键保持不变；不要再添加第二个仪表盘脚本。
 
 正式安装入口指向仓库中的 `yuketang-list.user.js`，更新检查使用同目录的 `yuketang-list.meta.js`。更新检查频率由 Tampermonkey 设置决定，也可在管理面板手动检查更新。
 
@@ -130,7 +143,7 @@ npm test
 node --test
 ```
 
-运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 46`；生成 HTML 本身不等于浏览器检查通过。
+运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 56`；生成 HTML 本身不等于浏览器检查通过。
 
 2.0.2 及以前的验证环境为 Windows、Edge 158.0.4370.61、Tampermonkey 5.5.1 和 Node.js 26.13.1。
 
