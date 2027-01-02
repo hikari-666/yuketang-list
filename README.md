@@ -132,7 +132,7 @@ npm test
 node --test
 ```
 
-运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 46`；生成 HTML 本身不等于浏览器检查通过。
+运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 61`（v2.1.1）；生成 HTML 本身不等于浏览器检查通过。
 
 2.0.2 及以前的验证环境为 Windows、Edge 158.0.4370.61、Tampermonkey 5.5.1 和 Node.js 26.13.1。
 
@@ -166,6 +166,23 @@ node --test
 | [Jan Biniok / Tampermonkey](https://www.tampermonkey.net/) | 用户脚本运行环境及 GM API |
 
 本项目是独立的雨课堂实现，具体参考版本、关系和第三方许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### UI 设计参考与致谢（2027-01）
+
+感谢下列项目及其贡献者提供的视觉与交互思路；本版仅借鉴设计概念，以现有前端技术独立实现实用配色与微交互，未嵌入这些库的运行时代码，也未增加外部 CDN。原有项目与依赖的署名和许可证仍单独保留。
+
+| 参考项目 | 作者或维护组织 | 设计参考 |
+| --- | --- | --- |
+| [React Bits](https://github.com/DavidHDev/react-bits) | DavidHDev 与贡献者 | 细腻的卡片层级与控件交互 |
+| [Glassy Liquid](https://github.com/9und30/glassy-liquid) | 9und30 与贡献者 | 局部玻璃高光、边缘与通透感 |
+| [Motion](https://github.com/motiondivision/motion) | Motion Division 与贡献者 | 克制、可中断的弹性过渡 |
+| [input-knob](https://github.com/GoogleChromeLabs/input-knob) | GoogleChromeLabs 与贡献者 | 精确且友好的触控控件 |
+| [NumberFlow](https://github.com/barvian/number-flow) | barvian 与贡献者 | 数值稳定性与排版 |
+| [Three.js](https://github.com/mrdoob/three.js) | mrdoob 与贡献者 | 空间层级与材质质感；不加载 3D 场景 |
+| [Embree](https://github.com/RenderKit/embree) | RenderKit 与贡献者 | 折射和高光的视觉参考；不引入光线追踪 |
+| [Culori](https://github.com/danburzo/culori) | danburzo 与贡献者 | 感知色彩和渐变对比 |
+| [Magic UI](https://github.com/magicuidesign/magicui) | Magic UI Design 与贡献者 | 圆形扩散式明暗切换 |
+| [Lucide](https://github.com/lucide-icons/lucide) | Lucide 社区与贡献者 | 一致的图标与微交互 |
 
 ## 许可证
 
