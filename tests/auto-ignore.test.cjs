@@ -954,30 +954,30 @@ test('batch task actions preserve legacy settings and synchronize independent pe
   assert.ok(first.requests.every(request => request.method === 'GET'));
 });
 
-test('theme and ignored-course settings synchronize only to tabs for the same account', async () => {
+test('ignored-course settings synchronize only to tabs for the same account and contain no manual theme action', async () => {
   const store = new Map();
   const first = runtime({store}), second = runtime({store}), other = runtime({store, account: '102'});
   await Promise.all([first.settled(), second.settled(), other.settled()]);
-  await first.actions.setTheme('dark');
+  assert.equal(first.actions.setTheme, undefined);
   await first.actions.setCourseIgnored('100', true);
   await first.flushStorageEvents();
-  assert.equal(store.get(`${first.statePrefix}theme`), 'dark');
-  assert.equal(second.model().theme, 'dark');
+  assert.equal(store.get(`${first.statePrefix}theme`), undefined);
+  assert.equal(second.model().theme, 'system');
   assert.deepEqual(second.model().ignoredCourses, ['100']);
   assert.equal(other.model().theme, 'system');
   assert.deepEqual(other.model().ignoredCourses, []);
   const before = first.writes.length;
-  await Promise.resolve(first.actions.setTheme('unsupported')).catch(() => {});
+  assert.equal(second.actions.setTheme, undefined);
   assert.equal(first.writes.length, before);
 });
 
-test('legacy night settings migrate to the single system mode without changing another account or learning data', async () => {
-  const store = new Map([['ykt-study-dashboard:state:v2:101:theme', 'night']]);
+for (const mode of ['light','dark','night']) test('legacy '+mode+' migrates to system without changing another account or learning data', async () => {
+  const store = new Map([['ykt-study-dashboard:state:v2:101:theme', mode]]);
   const first = runtime({store}), second = runtime({store}), other = runtime({store, account: '102'});
   await Promise.all([first.settled(), second.settled(), other.settled()]);
   assert.equal(first.model().theme, 'system');
   const reads = first.requests.length;
-  await first.actions.setTheme('night');
+  assert.equal(first.actions.setTheme, undefined);
   await first.flushStorageEvents();
   assert.equal(store.get(`${first.statePrefix}theme`), 'system');
   assert.equal(second.model().theme, 'system');
@@ -995,7 +995,7 @@ test('configuration export and import replace only the verified account local di
   const store = new Map([['ykt-study-dashboard:ignored:v1:101', ['100:4']]]);
   const app = runtime({store});
   await app.settled();
-  await app.actions.setTheme('dark');
+  assert.equal(app.actions.setTheme, undefined);
   await app.actions.restore('100:1');
   const exported = await app.actions.exportSettings();
   assert.match(exported.fileName, /\.json$/);
@@ -1004,7 +1004,7 @@ test('configuration export and import replace only the verified account local di
   assert.equal(exported.data.format, 'yuketang-study-dashboard');
   assert.equal(exported.data.version, 1);
   assert.deepEqual(plain(exported.data.settings.ignoredTasks), ['100:4']);
-  assert.equal(exported.data.settings.theme, 'dark');
+  assert.equal(exported.data.settings.theme, 'system');
   assert.ok(exported.data.settings.restored['100:1']);
   assert.doesNotMatch(JSON.stringify(exported.data), /course_sign|leaf_schedules|study_progress|responseText|Cookie|password|token/);
 
@@ -1014,9 +1014,9 @@ test('configuration export and import replace only the verified account local di
   assert.equal(summary.manualCount, 1);
   assert.equal(summary.restoredCount, 0);
   assert.equal(summary.courseCount, 0);
-  assert.equal(summary.theme, 'light');
+  assert.equal(summary.theme, 'system');
   await app.actions.importSettings(text);
-  assert.equal(app.model().theme, 'light');
+  assert.equal(app.model().theme, 'system');
   assert.equal(app.model().autoIgnoreExpired, false);
   assert.equal(app.model().autoIgnoreCompleted, false);
   assert.deepEqual(app.model().ignored, ['100:3']);
@@ -1024,7 +1024,7 @@ test('configuration export and import replace only the verified account local di
   assert.deepEqual(store.get(`${app.statePrefix}task:100:4`), {manual: false, restored: null});
   const reloaded = runtime({store});
   await reloaded.settled();
-  assert.equal(reloaded.model().theme, 'light');
+  assert.equal(reloaded.model().theme, 'system');
   assert.deepEqual(reloaded.model().ignored, ['100:3']);
   assert.deepEqual(reloaded.model().autoIgnored, []);
 

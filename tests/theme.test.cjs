@@ -23,11 +23,11 @@ test('system and legacy night resolve the browser preference, not a separate clo
   }
 });
 
-test('system and explicit themes remain independent of the night schedule', () => {
+test('manual legacy themes always follow system changes', () => {
   const at = Date.parse('2026-12-07T23:00:00+08:00');
   for (const dark of [false, true]) {
-    assert.deepEqual(resolve('light', dark, at), 'light');
-    assert.deepEqual(resolve('dark', dark, at), 'dark');
+    assert.deepEqual(resolve('light', dark, at), dark ? 'dark' : 'light');
+    assert.deepEqual(resolve('dark', dark, at), dark ? 'dark' : 'light');
     assert.deepEqual(resolve('system', dark, at), dark ? 'dark' : 'light');
   }
 });

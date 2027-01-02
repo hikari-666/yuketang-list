@@ -29,9 +29,9 @@ const parse = value => {
 
 test('configuration import accepts only its own display settings and round-trips without course content', () => {
   const data = documentFor();
-  assert.deepEqual(parse(data), data.settings);
+  assert.deepEqual(parse(data), {...data.settings, theme:'system'});
   assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'system'}}).theme, 'system');
-  assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'light'}}).theme, 'light');
+  assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'light'}}).theme, 'system');
   assert.deepEqual(parse({...data, settings: {...data.settings, theme: 'night'}}).theme, 'system');
 });
 

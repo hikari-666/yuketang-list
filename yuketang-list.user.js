@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.1.2
+// @version      2.1.3
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -153,7 +153,7 @@
     return {keys, reasons};
   }
   function resolveTheme(mode, systemDark) {
-    return mode === 'light' || mode === 'dark' ? mode : systemDark ? 'dark' : 'light';
+    return systemDark ? 'dark' : 'light'; // Old backups may contain a manual choice; the OS always wins.
   }
   function parseSettingsImport(text, account) {
     if (typeof text !== 'string' || text.length > 1048576) throw new Error('配置文件过大或不是文本');
@@ -179,7 +179,7 @@
       if (!/^[1-9]\d*:[1-9]\d*$/.test(key) || typeof value !== 'string' || value.length >= 200) throw new Error('配置中的恢复记录无效');
       if (!ignoredTasks.includes(key)) restored[key] = value;
     }
-    return {autoIgnoreExpired: raw.autoIgnoreExpired, autoIgnoreCompleted: raw.autoIgnoreCompleted, theme: raw.theme === 'night' ? 'system' : raw.theme, ignoredTasks, restored, ignoredCourses};
+    return {autoIgnoreExpired: raw.autoIgnoreExpired, autoIgnoreCompleted: raw.autoIgnoreCompleted, theme: 'system', ignoredTasks, restored, ignoredCourses};
   }
 
   function todoItems(data) {
@@ -351,7 +351,6 @@ function installLiquidOptics(scope, selector, key) {
     const pageStyle = document.createElement('style');
     pageStyle.id = 'ykt-study-dashboard-portal-style-v1';
     pageStyle.textContent = `
-      :root:active-view-transition-type(ykt-appearance)::view-transition-old(root),:root:active-view-transition-type(ykt-appearance)::view-transition-new(root){animation:none;mix-blend-mode:normal}
       #app.ykt-dashboard-portal-v1{--ykt-rail:#535bb0;--ykt-rail-text:#f3f4ff;--ykt-page:#f4f6fa;background:var(--ykt-page)}
       #app.ykt-dashboard-portal-v1[data-ykt-dashboard-theme=dark]{--ykt-rail:#20253b;--ykt-rail-text:#dce3ff;--ykt-page:#111522}
       #app.ykt-dashboard-portal-v1>.left__menu{width:220px!important;min-width:220px!important;max-width:220px!important;flex:0 0 220px;background:var(--ykt-rail)!important;color:var(--ykt-rail-text);border-radius:0 16px 16px 0}
@@ -571,7 +570,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
   background-clip:padding-box!important;
 }
 @media (prefers-reduced-motion:no-preference){ @supports (backdrop-filter:url(#lg3-test)){
-:is(.card,.kpi,.command,dialog#settings):not(:has(dialog[open],[popover]:popover-open,.confirm-overlay,.deadline-reminder-overlay,.cx-progress-popover,.cx-tour-card,.cx-tour-backdrop,.cx-tour-spotlight,.progress-tooltip-portal,.course-ignore-onboarding,.settings-toast,[style*="position: fixed"],[style*="position:fixed"],[role="menu"])){backdrop-filter:url(#hikari-optics-rain)!important;}
+:is(.card,.kpi,.command,dialog#settings):not(:has(dialog[open],[popover]:popover-open,.confirm-overlay,.deadline-reminder-overlay,.cx-progress-popover,.cx-tour-card,.cx-tour-backdrop,.cx-tour-spotlight,.progress-tooltip-portal,.course-ignore-onboarding,.settings-toast,[style*="position: fixed"],[style*="position:fixed"],[role="menu"]:not([hidden]))){backdrop-filter:url(#hikari-optics-rain)!important;}
 } }
 }
 }
@@ -583,12 +582,20 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
  .primary,.primary:hover{background:var(--ykt-accent-band);border-color:transparent;color:#fff}
  .tab.active{background:var(--ykt-accent-band) center bottom / 100% 3px no-repeat;border-bottom-color:transparent;}
  .workbench .panel-title .dot{background:var(--ykt-accent-band)}
- .accent-chip{display:inline-block;width:2.4rem;height:.6rem;flex:none;background:var(--ykt-accent-band);border-radius:1rem;border:1px solid var(--border)}
+ .palette-option::before{background:var(--swatch)}
 }
-.accent-choice{display:flex;align-items:center;gap:.55rem;min-width:0}
-#accent-setting{max-width:100%;min-height:40px;}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(pointer:coarse){#accent-setting,.setting-row #theme-setting{min-height:44px}}
+.palette-anchor{position:relative;display:inline-flex;align-items:center}
+.brand-mark::after{content:"";position:absolute;inset:-6px;touch-action:manipulation}
+.command:has(#palette-menu:not([hidden])){position:relative;z-index:4}
+#palette-menu:not([hidden]){position:absolute;inset-block-start:calc(100% + 9px);inset-inline-start:-3px;z-index:5;width:min(238px,calc(100vw - 30px));max-height:min(320px,55vh);overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:6px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 24px -8px #142d4666;overscroll-behavior:contain}
+.palette-option{border:0;display:grid;grid-template-columns:14px 1fr 12px;align-items:center;gap:4px;padding:7px 5px;text-align:start;background:transparent;color:var(--text);font-size:12px;line-height:1.2;font-weight:500;min-height:38px;touch-action:manipulation}
+.palette-option::before{content:"";width:13px;height:13px;border-radius:50%;border:1px solid var(--border)}
+.palette-option[aria-checked=true]::after{content:"✓";font-weight:700;color:var(--accent)}
+.palette-option:focus-visible{outline-offset:-2px}
+#palette-mark:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(pointer:coarse){.palette-anchor:has(#palette-mark){min-height:44px}.palette-option{min-height:44px}#palette-mark::after{inset:0 -8px}}
+.system-ripple{position:fixed;inset:0;z-index:3;pointer-events:none;background:var(--surface);opacity:0}
+@media(max-width:400px){#palette-menu:not([hidden]){width:min(238px,calc(100vw - 100px))}}
 /* Rain classroom: deadline focus, native progress and batch-selection treatments. */
 @media screen and (forced-colors:none) {
  .focus-item{position:relative;box-shadow:inset 2px 0 color-mix(in srgb,var(--red) 52%,transparent);}
@@ -633,13 +640,13 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
 
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.1.2</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="palette-anchor"><button type="button" class="brand-mark" id="palette-mark" aria-label="雨 · 选择主题色" title="选择主题色" aria-haspopup="menu" aria-expanded="false" aria-controls="palette-menu">雨</button><span id="palette-menu" role="menu" aria-label="主题色" hidden></span></span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.1.3</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
         <div class="workspace"><section id="section-todo" class="card workbench"><div class="panel-head"><div><h2 class="panel-title"><span class="dot"></span>任务工作台</h2><div id="tasks-updated" class="panel-note">待办与课程任务已合并 · 重复任务只显示一次</div></div><button class="icon-button" data-refresh="tasks" aria-label="刷新任务" title="只刷新任务">↻</button></div><div class="tabs" role="tablist" aria-label="任务类别"><button class="tab active" data-tab="all" role="tab" aria-selected="true">待办与课程任务<span class="count" id="count-all"></span></button><button class="tab" data-tab="homework" role="tab" aria-selected="false">全部作业<span class="count" id="count-homework"></span></button><button class="tab" data-tab="exam" role="tab" aria-selected="false">全部考试<span class="count" id="count-exam"></span></button></div><div class="filters"><select id="course-filter" aria-label="按课程筛选"><option value="">全部课程</option></select><select id="state-filter" aria-label="按任务状态筛选"><option value="all">全部状态</option><option value="pending">未完成</option><option value="completed">已完成</option><option value="unknown">状态未知</option></select><button id="clear-filters" class="chip">清除筛选</button></div><div id="type-filters" class="types" aria-label="按任务类型筛选"></div><div class="bulkbar"><label><input id="select-all" type="checkbox" aria-label="选择本页任务">本页</label><span id="selection-count">未选择</span><span class="hint">Shift 连选</span><button id="ignore-selected" disabled>忽略选中</button></div><div id="list-todo" class="task-list" role="tabpanel" aria-label="合并任务列表"></div><div class="load-row"><span id="list-summary"></span><button id="load-more" hidden>加载更多 60 条</button></div></section><aside class="side"><section id="section-focus" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--red)"></span>24 小时紧急焦点 <span id="focus-count" class="count"></span></h2><div class="panel-note">仅含有明确截止时间的未完成任务</div></div></div><div id="list-focus" class="focus-list"></div></section><section id="section-progress" class="card"><div class="panel-head"><div><h2 class="panel-title"><span class="dot" style="background:var(--green)"></span>课程进度</h2><div id="progress-updated" class="panel-note">官方进度 · 不受任务忽略影响</div></div><button class="icon-button" data-refresh="progress" aria-label="刷新课程进度" title="只刷新官方课程进度">↻</button></div><div id="list-progress" class="progress-list"></div></section></aside></div><div class="footnote">只读查询 · 不答题、不签到、不提交、不修改官方学习记录</div>
       </main>
-      <dialog id="settings" aria-labelledby="settings-title"><header class="dialog-head"><h2 id="settings-title">仪表盘设置</h2><button id="settings-close" aria-label="关闭设置">×</button></header><div class="dialog-layout"><nav class="settings-nav" aria-label="设置分类"><button data-setting-page="appearance" class="active">显示与主题</button><button data-setting-page="rules">忽略规则</button><button data-setting-page="courses">课程管理</button><button data-setting-page="ignored">已忽略任务</button><button data-setting-page="backup">配置备份</button></nav><div class="settings-body"><section data-settings-section="appearance"><h3>显示与主题</h3><p>主题同步应用于仪表盘和原生侧栏。课程、任务与账号数据不会上传到第三方。</p><label class="setting-row"><span>界面主题<small>跟随浏览器的系统配色偏好；夜间定时在系统侧统一控制，页面不重复计时</small></span><select id="theme-setting"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><label class="setting-row"><span>主题配色<small>用于操作按钮和当前标签；不改变截止提醒和完成状态的颜色。</small></span><span class="accent-choice"><span class="accent-chip" aria-hidden="true"></span><select id="accent-setting" aria-label="主题配色"></select></span></label><div class="setting-row"><span>任务显示<small>每页 60 条，使用“加载更多”展开下一页；支持 Shift 连选。</small></span></div></section><section data-settings-section="rules" hidden><h3>自动忽略</h3><p>只改变本机显示。状态未知不会被当作已完成；无截止时间不会被猜测为过期。</p><label class="setting-row"><span>自动忽略过期任务<small>根据明确截止时间或官网逾期标记判断</small></span><input id="auto-ignore-expired" type="checkbox"></label><label class="setting-row"><span>自动忽略已完成任务<small>仅在官网完成状态明确时隐藏</small></span><input id="auto-ignore-completed" type="checkbox"></label></section><section data-settings-section="courses" hidden><h3>课程管理</h3><p>取消勾选后忽略该课程并跳过读取。随时可在此恢复，不会退出课程或修改官网记录。</p><div id="course-settings"></div></section><section data-settings-section="ignored" hidden><h3>已忽略任务</h3><p>恢复只影响本机显示；任务截止或完成状态改变后，自动规则会重新判断。</p><div class="ignored-tools"><label><input id="restore-all" type="checkbox">本页</label><span id="restore-count">未选择</span><button id="restore-selected" disabled>恢复选中</button></div><div id="ignored-list"></div><button id="ignored-more" hidden style="margin-top:10px">加载更多 60 条</button></section><section data-settings-section="backup" hidden><h3>配置导入与导出</h3><p>仅备份本脚本的本机配置，不包含登录凭证、课程响应或官方学习记录。导入前先检查内容。</p><div class="config-actions"><button id="export-settings">导出 JSON</button><button id="choose-import">选择 JSON 文件</button><input id="import-file" type="file" accept="application/json,.json" hidden></div><textarea id="import-text" class="import-text" placeholder="在此粘贴 JSON 配置" aria-label="待导入的 JSON 配置"></textarea><div class="config-actions"><button id="inspect-import">检查配置</button><button id="import-settings" class="primary" disabled>确认导入</button></div><div id="import-summary" class="import-summary">尚未检查配置</div></section><div id="account-note" class="subtle" hidden>完成账号核验后，才可管理课程或导入导出配置。</div><div id="settings-error" class="dialog-error" role="alert"></div></div></div></dialog>
+      <dialog id="settings" aria-labelledby="settings-title"><header class="dialog-head"><h2 id="settings-title">仪表盘设置</h2><button id="settings-close" aria-label="关闭设置">×</button></header><div class="dialog-layout"><nav class="settings-nav" aria-label="设置分类"><button data-setting-page="appearance" class="active">显示与主题</button><button data-setting-page="rules">忽略规则</button><button data-setting-page="courses">课程管理</button><button data-setting-page="ignored">已忽略任务</button><button data-setting-page="backup">配置备份</button></nav><div class="settings-body"><section data-settings-section="appearance"><h3>显示与主题</h3><p>主题同步应用于仪表盘和原生侧栏。课程、任务与账号数据不会上传到第三方。</p><div class="setting-row"><span>显示外观<small>明暗自动跟随系统。点顶部「雨」字可选主题色，不改变学习状态的标记颜色。</small></span></div><div class="setting-row"><span>任务显示<small>每页 60 条，使用“加载更多”展开下一页；支持 Shift 连选。</small></span></div></section><section data-settings-section="rules" hidden><h3>自动忽略</h3><p>只改变本机显示。状态未知不会被当作已完成；无截止时间不会被猜测为过期。</p><label class="setting-row"><span>自动忽略过期任务<small>根据明确截止时间或官网逾期标记判断</small></span><input id="auto-ignore-expired" type="checkbox"></label><label class="setting-row"><span>自动忽略已完成任务<small>仅在官网完成状态明确时隐藏</small></span><input id="auto-ignore-completed" type="checkbox"></label></section><section data-settings-section="courses" hidden><h3>课程管理</h3><p>取消勾选后忽略该课程并跳过读取。随时可在此恢复，不会退出课程或修改官网记录。</p><div id="course-settings"></div></section><section data-settings-section="ignored" hidden><h3>已忽略任务</h3><p>恢复只影响本机显示；任务截止或完成状态改变后，自动规则会重新判断。</p><div class="ignored-tools"><label><input id="restore-all" type="checkbox">本页</label><span id="restore-count">未选择</span><button id="restore-selected" disabled>恢复选中</button></div><div id="ignored-list"></div><button id="ignored-more" hidden style="margin-top:10px">加载更多 60 条</button></section><section data-settings-section="backup" hidden><h3>配置导入与导出</h3><p>仅备份本脚本的本机配置，不包含登录凭证、课程响应或官方学习记录。导入前先检查内容。</p><div class="config-actions"><button id="export-settings">导出 JSON</button><button id="choose-import">选择 JSON 文件</button><input id="import-file" type="file" accept="application/json,.json" hidden></div><textarea id="import-text" class="import-text" placeholder="在此粘贴 JSON 配置" aria-label="待导入的 JSON 配置"></textarea><div class="config-actions"><button id="inspect-import">检查配置</button><button id="import-settings" class="primary" disabled>确认导入</button></div><div id="import-summary" class="import-summary">尚未检查配置</div></section><div id="account-note" class="subtle" hidden>完成账号核验后，才可管理课程或导入导出配置。</div><div id="settings-error" class="dialog-error" role="alert"></div></div></div></dialog>
     `;
 /* LG3:BEGIN MOUNT */
     installLiquidOptics(root,".card,.kpi,.command,dialog#settings",'rain');
@@ -661,6 +668,13 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     const pickPalette = id => paletteRows.find(row => row[0] === id) || paletteRows[0];
     let paletteId = paletteRows[0][0];
     try { paletteId = pickPalette(localStorage.getItem(paletteKey))[0]; } catch { /* Private storage: keep the session choice. */ }
+    const paletteMark = root.querySelector('#palette-mark'), paletteMenu = root.querySelector('#palette-menu');
+    const choices = paletteRows.map(([id, name, ...colors]) => {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'palette-option';
+      button.dataset.swatch = id; button.textContent = name; button.tabIndex = -1; button.setAttribute('role','menuitemradio');
+      button.style.setProperty('--swatch','linear-gradient(110deg,' + colors.slice(0,-1).join(',') + ')');
+      paletteMenu.append(button); return button;
+    });
     function paintPalette(id) {
       const [key, , ...stops] = pickPalette(id);
       paletteId = key;
@@ -669,36 +683,42 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
       host.style.setProperty('--ykt-accent-light', key === 'spectrum' ? '#4338CA' : stops[0]);
       host.style.setProperty('--ykt-accent-dark', key === 'spectrum' ? '#C5D2FF' : darkText);
       host.style.setProperty('--ykt-accent-band', 'linear-gradient(110deg,' + stops.join(',') + ')');
-      root.querySelector('#accent-setting').value = key;
+      for (const option of choices) option.setAttribute('aria-checked', String(option.dataset.swatch === key));
     }
-    const picker = root.querySelector('#accent-setting');
-    for (const [id, name] of paletteRows) picker.add(new Option(name, id));
-    picker.addEventListener('change', () => {
-      paintPalette(picker.value);
-      try { localStorage.setItem(paletteKey, paletteId); } catch { /* Still works in this tab. */ }
+    function closePalette(refocus = false) {
+      if (paletteMenu.hidden) return;
+      paletteMenu.hidden = true; paletteMark.setAttribute('aria-expanded','false');
+      if (refocus) paletteMark.focus({preventScroll:true});
+    }
+    function openPalette() {
+      paletteMenu.hidden = false; paletteMark.setAttribute('aria-expanded','true');
+      choices.find(b => b.dataset.swatch === paletteId)?.focus({preventScroll:true});
+    }
+    paletteMark.addEventListener('click', () => paletteMenu.hidden ? openPalette() : closePalette(true));
+    paletteMark.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openPalette(); }
     });
+    paletteMenu.addEventListener('click', e => {
+      const option = e.target.closest('[data-swatch]');
+      if (!option) return;
+      paintPalette(option.dataset.swatch);
+      try { localStorage.setItem(paletteKey, paletteId); } catch { /* Still works in this tab. */ }
+      closePalette(true);
+    });
+    paletteMenu.addEventListener('keydown', e => {
+      const i = choices.indexOf(root.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closePalette(true); }
+      if (e.key === 'Tab') { closePalette(true); return; }
+      const next = {ArrowDown:i+1, ArrowUp:i-1, ArrowRight:i+1, ArrowLeft:i-1, Home:0, End:choices.length-1}[e.key];
+      if (next !== undefined) { e.preventDefault(); choices[(next+choices.length)%choices.length].focus(); }
+    });
+    const dismissOutside = e => {
+      if (!paletteMenu.hidden && !e.composedPath().includes(paletteMark) && !e.composedPath().includes(paletteMenu)) closePalette();
+    };
+    document.addEventListener('pointerdown', dismissOutside, {capture:true,passive:true});
+    document.addEventListener('focusin', dismissOutside, true);
     window.addEventListener('storage', e => { if (e.key === paletteKey || e.key === null) paintPalette(e.newValue); });
     paintPalette(paletteId);
-    let reveal = null;
-    function switchAppearance(mode, origin, trusted) {
-      const apply = () => run(() => actions.setTheme(mode));
-      const motionOff = window.matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active), (prefers-contrast: more)').matches;
-      if (reveal) { reveal.apply(); reveal.transition.skipTransition?.(); reveal = null; }
-      if (!trusted || motionOff || document.hidden || !document.startViewTransition || !window.CSS?.supports?.('selector(:active-view-transition-type(ykt-appearance))') || host.dataset.theme === resolveTheme(mode, media.matches)) return apply();
-      const rect = origin.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-      const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y)));
-      let done = false;
-      const once = () => { if (!done) { done = true; return apply(); } };
-      let t;
-      try { t = document.startViewTransition({update: once, types: ['ykt-appearance']}); } catch { return once(); }
-      reveal = {transition:t,apply:once};
-      t.ready.then(() => {
-        if (reveal?.transition !== t) return;
-        document.documentElement.animate([{clipPath:'circle(0px at '+x+'px '+y+'px)'},{clipPath:'circle('+radius+'px at '+x+'px '+y+'px)'}],{duration:270,easing:'cubic-bezier(.2,.7,.2,1)',pseudoElement:'::view-transition-new(root)'});
-      }).catch(() => {});
-      t.updateCallbackDone.catch(once);
-      t.finished.catch(() => {}).finally(() => {if (reveal?.transition === t) reveal = null;});
-    }
     const $ = selector => root.querySelector(selector);
     const home = () => location.origin === 'https://www.yuketang.cn' && /^\/v2\/web\/index\/?$/.test(location.pathname);
     const allCourses = () => model.availableCourses?.length ? model.availableCourses : model.courses;
@@ -709,17 +729,33 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     const warnings = () => [...new Set([...(model.issues || []), ...model.courses.flatMap(course => (course.warnings || []).map(warning => `${course.name}：${warning}`))])];
     const urgent = task => task.completed === false && validDate(task.due) && task.due >= Date.now() && task.due <= Date.now() + 86400000;
     function applyTheme() {
-        const mode = ['light', 'dark', 'system'].includes(model.theme) ? model.theme : 'system';
-        const theme = resolveTheme(mode, media.matches);
+        const theme = resolveTheme('system', media.matches);
         host.dataset.theme = theme;
         if (app) app.dataset.yktDashboardTheme = theme;
-        $('#theme-select').value = mode;
-        $('#theme-setting').value = mode;
     }
-    media.addEventListener?.('change', () => { if (model.theme === 'system' || model.theme === 'night') applyTheme(); });
+    let ripple;
+    const onSystemTheme = () => {
+      const previous = host.dataset.theme;
+      applyTheme(); // Immediate for both the rail and the dashboard, independent of loading/rendering.
+      ripple?.remove(); ripple = null;
+      if (!previous || previous === host.dataset.theme || host.hidden || document.hidden || !paletteMark.animate ||
+          window.matchMedia('(prefers-reduced-motion:reduce), (forced-colors:active), (prefers-contrast:more), (prefers-reduced-transparency:reduce)').matches) return;
+      const rect = paletteMark.getBoundingClientRect(), x = rect.x + rect.width/2, y = rect.y + rect.height/2;
+      if (y < 0 || y > innerHeight) return;
+      const ring = document.createElement('span'); ring.className = 'system-ripple'; ring.setAttribute('aria-hidden','true'); root.append(ring); ripple = ring;
+      try {
+        const end = Math.ceil(Math.hypot(Math.max(x,innerWidth-x), Math.max(y,innerHeight-y)));
+        const anim = ring.animate([{clipPath:'circle(0px at '+x+'px '+y+'px)',opacity:.17},
+          {clipPath:'circle('+end+'px at '+x+'px '+y+'px)',opacity:0}],{duration:200,easing:'ease-out'});
+        anim.finished.then(() => ring.remove(), () => ring.remove());
+      } catch { ring.remove(); }
+    };
+    if (media.addEventListener) media.addEventListener('change', onSystemTheme);
+    else media.addListener?.(onSystemTheme);
     function applyMode() {
         const visible = requestedVisible && home() && !!view && !!menu;
         host.hidden = !visible;
+        if (!visible) closePalette();
         view?.classList.toggle('ykt-dashboard-content-active', visible);
         app?.classList.toggle('ykt-dashboard-showing', visible);
         entry?.classList.toggle('active', visible);
@@ -922,7 +958,6 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
         $('#refresh').textContent = model.loading ? tasksReady && model.refreshScope === 'all' ? '任务已更新' : '正在读取…' : remaining ? `${Math.ceil(remaining / 1000)}秒后刷新` : '刷新';
         $('#refresh').setAttribute('aria-busy', String(model.loading));
         for (const button of root.querySelectorAll('[data-refresh]')) button.disabled = blocked;
-        $('#theme-select').disabled = model.loading;
         if (!model.loading && remaining > 0) cooldownTimer = setTimeout(updateRefreshControls, Math.min(remaining, 1000));
     }
     function render(next) {
@@ -933,7 +968,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.1.2'}`;
+        $('#version').textContent = `v${model.version || '2.1.3'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';
@@ -1015,7 +1050,6 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     $('#course-filter').addEventListener('change', event => { selectedCourse = event.target.value; resetSelection(); renderMain(true); });
     $('#state-filter').addEventListener('change', event => { stateFilter = event.target.value; resetSelection(); renderMain(true); });
     $('#search').addEventListener('input', event => { search = event.target.value.trim().toLocaleLowerCase(); resetSelection(); renderMain(true); });
-    for (const selector of ['#theme-select', '#theme-setting']) $(selector).addEventListener('change', event => switchAppearance(event.target.value,event.currentTarget,event.isTrusted));
     $('#auto-ignore-expired').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreExpired', event.target.checked)));
     $('#auto-ignore-completed').addEventListener('change', event => run(() => actions.setAutoIgnore('autoIgnoreCompleted', event.target.checked)));
     root.addEventListener('change', event => { if (event.target.matches('[data-course-visible]')) run(() => actions.setCourseIgnored(event.target.dataset.courseVisible, !event.target.checked)); });
@@ -1054,7 +1088,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
   const courseInfoCache = new Map();
   let cachedAccount = null;
   const home = () => location.origin === ORIGIN && /^\/v2\/web\/index\/?$/.test(location.pathname);
-  const ui = createDashboardUI({refresh, ignore: key => saveIgnore(key, true), restore: key => saveIgnore(key, false), ignoreMany: keys => saveMany(keys, true), restoreMany: keys => saveMany(keys, false), setAutoIgnore, setTheme, setCourseIgnored, exportSettings, inspectImport, importSettings});
+  const ui = createDashboardUI({refresh, ignore: key => saveIgnore(key, true), restore: key => saveIgnore(key, false), ignoreMany: keys => saveMany(keys, true), restoreMany: keys => saveMany(keys, false), setAutoIgnore, setCourseIgnored, exportSettings, inspectImport, importSettings});
   ui.setVisible(false);
   function updateAutomaticIgnores() {
     const next = automaticIgnores(model.tasks, model.ignored, preferences, Date.now());
@@ -1076,7 +1110,10 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
       const saved = GM_getValue(`${statePrefix}${rule}`, undefined);
       if (typeof saved === 'boolean') next[rule] = saved;
     }
-    const theme = GM_getValue(`${statePrefix}theme`, 'system');
+    // Migrate only this verified account's obsolete appearance preference, never its tasks.
+    if (GM_getValue(`${statePrefix}theme`, 'system') !== 'system') {
+      try { GM_setValue(`${statePrefix}theme`, 'system'); } catch { /* The visual source is the OS even in read-only storage. */ }
+    }
     const ignoredCourses = new Set();
     const taskPrefix = `${statePrefix}task:`, coursePrefix = `${statePrefix}course:`;
     for (const key of GM_listValues()) {
@@ -1096,7 +1133,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     }
     model.ignored = [...ignored];
     model.ignoredCourses = [...ignoredCourses];
-    model.theme = ['system', 'light', 'dark'].includes(theme) ? theme : 'system';
+    model.theme = 'system';
     preferences = next;
   }
   function bindStorage() {
@@ -1132,14 +1169,6 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
     if (model.loading || !['autoIgnoreExpired', 'autoIgnoreCompleted'].includes(rule) || typeof enabled !== 'boolean' || !latestSettings()) return false;
     preferences[rule] = enabled;
     const saved = saveState(rule, enabled);
-    paint();
-    return saved;
-  }
-  function setTheme(theme) {
-    if (theme === 'night') theme = 'system';
-    if (model.loading || !['system', 'light', 'dark'].includes(theme) || !latestSettings()) return false;
-    model.theme = theme;
-    const saved = saveState('theme', theme);
     paint();
     return saved;
   }
