@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         雨课堂学习仪表盘
 // @namespace    local.yuketang.study-dashboard
-// @version      2.1.1
+// @version      2.1.2
 // @description  双栏学习工作台：统计、任务筛选、24小时截止焦点与官方进度；主题、批量忽略和分栏只读刷新。
 // @author       Hikari (hikari-666, 需求与维护); OpenAI Codex (实现)
 // @homepageURL  https://github.com/hikari-666/yuketang-list
@@ -589,9 +589,51 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
 #accent-setting{max-width:100%;min-height:40px;}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(pointer:coarse){#accent-setting,.setting-row #theme-setting{min-height:44px}}
+/* Rain classroom: deadline focus, native progress and batch-selection treatments. */
+@media screen and (forced-colors:none) {
+ .focus-item{position:relative;box-shadow:inset 2px 0 color-mix(in srgb,var(--red) 52%,transparent);}
+ .focus-meta{align-items:center;}
+ .focus-title a{color:var(--text);}
+ .focus-meta>span:first-child{min-width:0;overflow-wrap:anywhere}
+ .focus-meta .countdown{font-size:10px;font-weight:650;color:color-mix(in srgb,var(--red) 74%,var(--text));padding:2px 6px;border-radius:7px;background:color-mix(in srgb,var(--red) 10%,var(--surface));flex:none}
+ .progress-row{display:flex;flex-direction:column;gap:2px}
+ .progress-meta,.progress-top{flex-wrap:wrap;row-gap:4px}
+ .progress-title{min-width:0;flex:1 1 8em}
+ .progress-row .percent{color:color-mix(in srgb,var(--green) 96%,var(--text));font-size:13px;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+ .meter{height:8px;border-radius:8px;appearance:none;box-shadow:inset 0 1px 2px color-mix(in srgb,var(--text) 13%,transparent);}
+ .meter::-webkit-progress-bar{background:color-mix(in srgb,var(--surface-2) 78%,var(--border));box-shadow:inset 0 1px 2px color-mix(in srgb,var(--text) 13%,transparent);}
+ .meter::-webkit-progress-value{background-color:var(--green);background-image:linear-gradient(to bottom,rgba(255,255,255,.16),transparent 65%);border-radius:8px;}
+ .meter::-moz-progress-bar{background-color:var(--green);background-image:linear-gradient(to bottom,rgba(255,255,255,.16),transparent 65%);border-radius:8px;}
+ .task .countdown:not(.expired){color:var(--text);font-weight:600;}
+ .tab .count{font-variant-numeric:tabular-nums;}
+ .tab.active .count{background:var(--accent-soft);color:var(--accent);}
+ .chip.active{box-shadow:inset 0 0 0 1px var(--accent);}
+ .task:has(>input:checked){background-color:var(--accent-soft);box-shadow:inset 3px 0 var(--accent);}
+ .task>input,.bulkbar input{accent-color:var(--accent);}
+}
+@media (pointer:fine) and (hover:hover) and (forced-colors:none){
+ .task:hover:not(:has(>input:checked)),.progress-row:hover{background-color:color-mix(in srgb,var(--accent) 4%,transparent);}
+ .focus-item:hover{background-color:color-mix(in srgb,var(--red) 5%,transparent);}
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+ .tab,.chip,.focus-item,.task,.progress-row{transition:background-color .15s ease,color .15s ease,box-shadow .15s ease;}
+ .tab .count{transition:background-color .15s ease,color .15s ease;}
+ .meter::-webkit-progress-value{transition:background-color .24s ease-out;}
+ .meter::-moz-progress-bar{transition:background-color .24s ease-out;}
+}
+@media (pointer:coarse), (max-width:620px) {
+ .tabs .tab{min-height:42px}
+ .types .chip,.filters :is(button,select){min-height:40px}
+ .task-actions :is(a,button){min-height:38px;display:inline-flex;align-items:center}
+ .focus-meta .countdown{padding:4px 7px}
+}
+@media (forced-colors:active){
+ .task:has(>input:checked){outline:1px solid Highlight;outline-offset:-1px}
+}
+
       </style>
       <main class="shell" aria-label="雨课堂学习仪表盘">
-        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.1.1</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
+        <header class="command"><div class="brand"><span class="brand-mark" aria-hidden="true">雨</span><span class="brand-name">学习仪表盘</span><span id="version" class="version">v2.1.2</span></div><div class="search-wrap"><input id="search" type="search" placeholder="搜索任务或课程" aria-label="搜索任务或课程"><kbd>Ctrl K</kbd></div><div class="command-actions"><select id="theme-select" aria-label="选择主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><button id="ignored-toggle" title="管理已忽略任务">已忽略</button><button id="refresh" class="primary" data-refresh="all">刷新</button><button id="settings-toggle" aria-haspopup="dialog" aria-controls="settings">设置</button></div></header>
         <section class="intro"><div><h1 id="greeting">学习工作台</h1><div id="school" class="subtle">雨课堂 · 当前我听的课</div></div><div class="intro-side"><div id="today" class="subtle"></div><div id="updated" class="subtle"></div></div></section>
         <section class="kpis" aria-label="当前任务统计"><div class="kpi"><div><div class="kpi-label">可见任务</div><div id="kpi-tasks" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▤</span></div><div class="kpi"><div><div class="kpi-label">作业与课件</div><div id="kpi-homework" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">✎</span></div><div class="kpi"><div><div class="kpi-label">已发布考试</div><div id="kpi-exams" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">▣</span></div><div class="kpi"><div><div class="kpi-label">24 小时内截止</div><div id="kpi-urgent" class="kpi-value">读取中</div></div><span class="kpi-icon" aria-hidden="true">◷</span></div></section>
         <div id="notices" aria-live="polite"></div><div id="coverage" class="subtle" style="margin:0 0 11px"></div>
@@ -624,8 +666,8 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
       paletteId = key;
       const darkText = stops.pop();
       host.dataset.palette = key;
-      host.style.setProperty('--ykt-accent-light', stops[0]);
-      host.style.setProperty('--ykt-accent-dark', darkText);
+      host.style.setProperty('--ykt-accent-light', key === 'spectrum' ? '#4338CA' : stops[0]);
+      host.style.setProperty('--ykt-accent-dark', key === 'spectrum' ? '#C5D2FF' : darkText);
       host.style.setProperty('--ykt-accent-band', 'linear-gradient(110deg,' + stops.join(',') + ')');
       root.querySelector('#accent-setting').value = key;
     }
@@ -891,7 +933,7 @@ html:has(#app.ykt-dashboard-portal-v1.ykt-dashboard-showing>.left__menu) #app.yk
         $('#greeting').textContent = model.profile?.name ? `${greeting}，${model.profile.name}` : `${greeting}，开始今天的学习`;
         $('#school').textContent = model.profile?.university ? `${model.profile.university} · 学习工作台` : '雨课堂 · 当前我听的课';
         $('#today').textContent = dateFormat.format(new Date());
-        $('#version').textContent = `v${model.version || '2.1.1'}`;
+        $('#version').textContent = `v${model.version || '2.1.2'}`;
         $('#updated').textContent = model.loading ? model.identityPending ? '正在核对账号与当前课程…' : model.refreshScope === 'progress' ? '正在更新官方课程进度…' : '正在读取最新任务，已取得的记录先显示…' : validDate(model.updatedAt) ? `更新于 ${time(model.updatedAt)}（北京时间）` : '尚未完成读取';
         $('#tasks-updated').textContent = tasksLoading() ? '正在更新 · 上次数据会明确标注' : validDate(model.tasksUpdatedAt) ? `任务更新于 ${time(model.tasksUpdatedAt)} · 待办与课程任务已合并` : '待办与课程任务已合并 · 重复任务只显示一次';
         $('#progress-updated').textContent = progressLoading() ? '正在更新官方进度…' : validDate(model.progressUpdatedAt) ? `进度更新于 ${time(model.progressUpdatedAt)}` : '官方进度 · 不受任务忽略影响';

@@ -2,7 +2,7 @@
 
 **界面外观**：在「设置 → 显示与主题 → 主题配色」选择经典蓝、冰川青、竹青、靛紫、玫瑰、琥珀、石墨、暮霞渐变、极光渐变或光谱彩虹。选色会应用到真实操作按钮与当前标签。同一浏览器下次打开沿用选择，与「跟随系统／浅色／深色」独立；配色不包含在账号设置备份中。
 
-![版本](https://img.shields.io/badge/版本-2.1.1-blue?style=flat-square) ![许可证](https://img.shields.io/badge/许可证-MIT-green?style=flat-square) [![维护者](https://img.shields.io/badge/维护者-Hikari-orange?style=flat-square)](https://github.com/hikari-666)
+![版本](https://img.shields.io/badge/版本-2.1.2-blue?style=flat-square) ![许可证](https://img.shields.io/badge/许可证-MIT-green?style=flat-square) [![维护者](https://img.shields.io/badge/维护者-Hikari-orange?style=flat-square)](https://github.com/hikari-666)
 
 打开雨课堂首页，直接进入学习工作台：顶部查看任务统计，左侧检索合并任务，右侧关注未来 24 小时截止事项和官方课程进度。默认自动忽略已过期、已完成的任务。
 
@@ -12,6 +12,8 @@
 
 ## 界面预览
 
+**2.1.2 雨课堂专属细节**：24 小时截止项拥有语义红色倒计时及边缘标记；官方学习单元使用更清楚的原生百分比进度轨道；筛选、批量选择和数字计数使用状态反馈，手机上的筛选更方便点击。仅改外观，不改课程官方完成率或截止时间。详见 [2.1.2 专项五轮复核](docs/2.1.2-dashboard-check.md)。
+
 **v2.0.6 侧栏更新：** 把侧栏圆角、左右留白和底边露出的黑底改为与工作台相同的冰蓝或夜蓝底色；收轻玻璃内缘的暗线，保留原有的弯曲折射带、鼠标高光和键盘焦点。不调整侧栏宽度、菜单位置或业务逻辑。
 
 **2.0.4 材质升级：** 在 2.0.3 的冰蓝与淡紫配色、品牌标记、命令栏和原生侧栏布局基础上，替换原有毛玻璃材质。支持 SVG 背景滤镜的 Chromium 浏览器使用局部边缘位移和清晰中心；桌面指针靠近边缘时出现随位置变化的镜面高光。保留浅色、深色与跟随系统主题；减少动态效果、高对比、减少透明度等系统偏好以及不支持背景滤镜的浏览器均有视觉回退。数据读取、筛选、忽略、刷新、账号隔离和权限不变。
@@ -20,9 +22,9 @@
 
 ![雨课堂学习仪表盘演示](assets/dashboard-demo.png)
 
-上图为 2.0.3 浅色工作台，使用合成课程和任务，不包含真实账号信息。界面和交互参考 [Cooanyh/chaoxing-list 2.6.0](https://github.com/Cooanyh/chaoxing-list/tree/2d09355ba04aadd6f2856ed3ebb46620d58e24ef)，沿用已核实的雨课堂只读数据源。演示图片与真实平台验证分开记录；具体迁移和未适配内容见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
+上图为 2.1.2 浅色极光配色工作台，使用合成课程和任务，不包含真实账号信息。界面和交互参考 [Cooanyh/chaoxing-list 2.6.0](https://github.com/Cooanyh/chaoxing-list/tree/2d09355ba04aadd6f2856ed3ebb46620d58e24ef)，沿用已核实的雨课堂只读数据源。演示图片与真实平台验证分开记录；具体迁移和未适配内容见 [2.0.0 对照说明](docs/2.0.0-comparison.md)。
 
-<details><summary>查看 2.0.3 深色主题</summary>
+<details><summary>查看 2.1.2 深色光谱配色</summary>
 
 ![雨课堂学习工作台深色演示](assets/dashboard-dark.png)
 
@@ -66,7 +68,7 @@
 
 如果浏览器只显示脚本文本，在 Tampermonkey 中选择“添加新脚本”，全选替换为脚本全文，按 `Ctrl+S` 保存。
 
-已安装本仓库的用户在 Tampermonkey 中检查更新，确认版本为 `2.1.1` 后刷新雨课堂即可，沿用现有脚本及本机设置，无需另装一份。若旧版未绑定本仓库更新地址，可在原脚本编辑器中覆盖全文并保存。旧名为“雨课堂学习仪表盘（独立只读版）”，当前名称为“雨课堂学习仪表盘”，命名空间及设置键保持不变；不要再添加第二个仪表盘脚本。
+已安装本仓库的用户在 Tampermonkey 中检查更新，确认版本为 `2.1.2` 后刷新雨课堂即可，沿用现有脚本及本机设置，无需另装一份。若旧版未绑定本仓库更新地址，可在原脚本编辑器中覆盖全文并保存。旧名为“雨课堂学习仪表盘（独立只读版）”，当前名称为“雨课堂学习仪表盘”，命名空间及设置键保持不变；不要再添加第二个仪表盘脚本。
 
 正式安装入口指向仓库中的 `yuketang-list.user.js`，更新检查使用同目录的 `yuketang-list.meta.js`。更新检查频率由 Tampermonkey 设置决定，也可在管理面板手动检查更新。
 
@@ -132,7 +134,7 @@ npm test
 node --test
 ```
 
-运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 61`（v2.1.1）；生成 HTML 本身不等于浏览器检查通过。
+运行 `npm run test:ui` 可生成匿名原生侧栏检查页。用浏览器打开输出的 HTML，标题须显示 `PASS 68`（v2.1.2）；生成 HTML 本身不等于浏览器检查通过。
 
 2.0.2 及以前的验证环境为 Windows、Edge 158.0.4370.61、Tampermonkey 5.5.1 和 Node.js 26.13.1。
 

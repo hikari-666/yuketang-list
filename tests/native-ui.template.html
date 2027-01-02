@@ -70,6 +70,17 @@ const flush=async()=>{for(let i=0;i<5;i++)await Promise.resolve()};
  model.theme='dark';ui.render(model);check(host.dataset.palette==='spectrum'&&getComputedStyle($('#refresh')).color==='rgb(255, 255, 255)','dark appearance preserves accent and button text');
  window.dispatchEvent(new StorageEvent('storage',{key:'hikari.ykt.appearance.accent.v1',newValue:'not-a-theme'}));check($('#accent-setting').value==='blue','invalid remote preference falls back to classic blue');
  picker.value='blue';picker.dispatchEvent(new Event('change'));model.theme='light';ui.render(model);
+ check($('.focus-item')&&$('.focus-meta .countdown'),'deadline focus still exposes a real task with countdown');
+ const focusNode=$('.focus-meta .countdown'), focusColor=getComputedStyle(focusNode).color, progressColor=getComputedStyle($('.progress-row .percent')).color, regularDue=r.querySelector('.task .countdown:not(.expired)'), regularColor=getComputedStyle(regularDue).color;
+ const realMeter=$('.progress-row .meter'), actualValue=realMeter.value;
+ check(realMeter instanceof HTMLProgressElement&&actualValue===courses.find(c=>c.progress&&typeof c.progress.percent==='number').progress.percent&&realMeter.max===100,'styled progress still renders the actual official percentage with native accessibility');
+ check(getComputedStyle(realMeter).height==='8px'&&getComputedStyle(realMeter).appearance==='none','native meter gains a larger visual track');
+ check(getComputedStyle(focusNode).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle($('.focus-item')).boxShadow!=='none','deadline focus has purposeful semantic trim and countdown background');
+ picker.value='rose';picker.dispatchEvent(new Event('change'));check(getComputedStyle(focusNode).color===focusColor&&realMeter.value===actualValue&&getComputedStyle($('.progress-row .percent')).color===progressColor&&getComputedStyle(regularDue).color===regularColor,'theme accent does not alter the semantic deadline or percent colors or change the progress value');
+ clear();const firstTask=$('.task');firstTask.querySelector('input').click();check($('.task:has(>input:checked)')&&getComputedStyle($('.task:has(>input:checked)')).boxShadow!=='none','batch selection visually identifies the actual selected task');
+ clear();picker.value='blue';picker.dispatchEvent(new Event('change'));
+ const pointerCoarse=window.matchMedia('(pointer:coarse)').matches||innerWidth<=620;
+ if(pointerCoarse)check(Number.parseFloat(getComputedStyle($('.types .chip')).minHeight)>=40,'touch filters retain extra hit area');else check(getComputedStyle($('.tab.active .count')).fontVariantNumeric==='tabular-nums','desktop active tab count has stable digits');
  for(let i=0;i<3;i++)ui.render(model);check(document.querySelectorAll('#ykt-dashboard-native-nav-v1').length===1,'repeated renders do not duplicate navigation');
  const workspace=$('.workspace').getBoundingClientRect(),task=$('#list-todo').getBoundingClientRect();check(workspace.width>0&&task.width>0&&document.documentElement.scrollWidth<=innerWidth+2,'layout stays inside viewport');
  if(new URLSearchParams(location.search).has('preview')){clear();model.tasks=[...featured.slice(0,3),makeTask(201,'第 6 章课件与课堂练习','课件','homework'),makeTask(202,'本周课程阅读材料','图文','course','2'),makeTask(203,'第 7 单元学习任务','视频','course','2'),makeTask(204,'实验预习：测量系统基础','图文','course')];model.todoKeys=['1:1','2:2'];model.theme=new URLSearchParams(location.search).get('theme')==='dark'?'dark':'light';for(const course of model.courses)course.progressUpdatedAt=now;ui.render(model);}
